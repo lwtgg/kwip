@@ -4,6 +4,11 @@ A live sports event directory on Cloudflare Workers. We host no media: every pla
 
 Read `CONTRACT.md` (who may edit what), `DECISIONS.md` (binding rules), and `DESIGN.md` (the work order) before touching code. Only the orchestrator edits `DECISIONS.md`.
 
+## Agents
+
+Fan work out as **Orca workers**, never the built-in subagent tool: the built-in tool inherits the session model, and on this machine that is DeepSeek. Use `claude` workers for review and diagnosis and `codex` workers for implementation, one Claude instance at a time. Start with `orca orchestration worker-start --environment local ...`; do not poll, Orca wakes the coordinator.
+
+
 ## Skills
 
 `.agents/skills/` holds third-party and project skills; `.opencode/skill/` symlinks to the same folders. Codex does not discover them on its own. **Before starting, open the `SKILL.md` files your task matches — this is mandatory, not optional.**
