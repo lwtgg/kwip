@@ -605,15 +605,10 @@ useSeoMeta({
 })
 useOgImage(() => detail.value?.poster, pageHeading)
 
-function parseMatchupCompetitors(name: string): { '@type': 'SportsTeam'; name: string }[] {
+// Fixture names are away-first ("Away @ Home", "Away vs Home"), so the pair is away then home.
+function parseMatchup(name: string): [string, string] | undefined {
   const parts = name.split(/\s+(?:vs\.?|v\.?|@)\s+/i).map((p) => p.trim()).filter(Boolean)
-  if (parts.length === 2) {
-    return [
-      { '@type': 'SportsTeam', name: parts[0]! },
-      { '@type': 'SportsTeam', name: parts[1]! },
-    ]
-  }
-  return []
+  return parts.length === 2 ? [parts[0]!, parts[1]!] : undefined
 }
 
 // Review #12: omit `startDate` / `endDate` for 24/7 channels (`starts_at === 0`), and omit `competitor` when there is no matchup.
@@ -642,11 +637,18 @@ const sportsEventJsonLd = computed(() => {
   if (!is24x7 && d.ends_at > 0) {
     ld.endDate = new Date(d.ends_at * 1000).toISOString()
   }
-  const competitors = d.match
-    ? [d.match.away, d.match.home].map(side => ({ '@type': 'SportsTeam', name: side.name }))
-    : parseMatchupCompetitors(d.name)
-  if (competitors.length > 0) {
-    ld.competitor = competitors
+  const sides = d.match
+    ? [d.match.away.name, d.match.home.name] as const
+    : parseMatchup(d.name)
+  if (sides) {
+    const [away, home] = sides
+    ld.competitor = [
+      { '@type': 'SportsTeam', name: away },
+      { '@type': 'SportsTeam', name: home },
+    ]
+    // Home and away are explicit rather than implied by `competitor` order.
+    ld.awayTeam = { '@type': 'SportsTeam', name: away }
+    ld.homeTeam = { '@type': 'SportsTeam', name: home }
   }
   return ld
 })

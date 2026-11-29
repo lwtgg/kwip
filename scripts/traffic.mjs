@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// First-party traffic report over the `kwip_traffic` Analytics Engine dataset.
+//
+//   node scripts/traffic.mjs [days] [--json]
+//
+// Headline numbers are public sessions only (the `?internal=1` cookie is stripped) and human only;
+// bots and internal sessions are printed separately. Needs CLOUDFLARE_API_TOKEN, or the OAuth token
+// wrangler already stored locally.
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+const ACCOUNT = '4d5fc2cd7d7993bab1bb9e63cd1b1ce8'
+const DATASET = 'kwip_traffic'
+const flags = new Set(process.argv.slice(2).filter(arg => arg.startsWith('--')))
+const days = Math.max(1, Math.min(90, Number(process.argv.find(arg => /^\d+$/.test(arg)) ?? 7)))
+const json = flags.has('--json')
+
+function token() {
+  if (process.env.CLOUDFLARE_API_TOKEN) return process.env.CLOUDFLARE_API_TOKEN
+  const path = join(homedir(), 'Library/Preferences/.wrangler/config/default.toml')
+  const match = /oauth_token = "(.*)"/.exec(readFileSync(path, 'utf8'))
+  if (!match) throw new Error('no CLOUDFLARE_API_TOKEN and no wrangler OAuth token at ' + path)
+  return match[1]
+}
+
+// blob4 is the visibility (`public`/`internal`), blob7 the class (`human`/`bot`).
+const where = `blob4 = 'public' AND blob7 = 'human' AND timestamp > NOW() - INTERVAL '${days}' DAY`
+
+async function query(sql) {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/analytics_engine/sql`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token()}` },
+    body: `${sql.replaceAll('{dataset}', DATASET)} FORMAT JSON`,
+  })
+  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+  return (await response.json()).data
+}
+
+const [byDay, byTarget, byReferer, byCountry, hidden, pages] = await Promise.all([
+  query(`SELECT toDate(timestamp) AS day, if(blob1 = 'click', 'clicks', 'pages') AS kind, count() AS n
+         FROM {dataset} WHERE ${where} GROUP BY day, kind ORDER BY day`),
+  query(`SELECT blob2 AS target, count() AS n FROM {dataset}
+         WHERE ${where} AND blob1 = 'click' GROUP BY target ORDER BY n DESC LIMIT 15`),
+  query(`SELECT blob6 AS referer, count() AS n FROM {dataset}
+         WHERE ${where} AND blob6 != '' GROUP BY referer ORDER BY n DESC LIMIT 15`),
+  query(`SELECT blob5 AS country, count() AS n FROM {dataset}
+         WHERE ${where} GROUP BY country ORDER BY n DESC LIMIT 10`),
+  query(`SELECT if(blob4 = 'internal', 'internal', 'bot') AS hidden, count() AS n FROM {dataset}
+         WHERE (blob4 != 'public' OR blob7 = 'bot') AND timestamp > NOW() - INTERVAL '${days}' DAY
+         GROUP BY hidden`),
+  query(`SELECT blob2 AS path, count() AS n FROM {dataset}
+         WHERE ${where} AND blob1 = 'page' GROUP BY path ORDER BY n DESC LIMIT 15`),
+])
+
+if (json) {
+  console.log(JSON.stringify({ days, byDay, byTarget, byReferer, byCountry, hidden, pages }, null, 2))
+  process.exit(0)
+}
+
+const total = rows => rows.reduce((sum, row) => sum + Number(row.n), 0)
+console.log(`kwip traffic, last ${days} days (public humans)`)
+console.log(`pages ${total(byDay.filter(row => row.kind === 'pages'))} · ad clicks ${total(byDay.filter(row => row.kind === 'clicks'))}`)
+console.log(`hidden: ${hidden.map(row => `${row.hidden} ${row.n}`).join(' · ') || 'none'}`)
+if (byDay.length) {
+  console.log('\nby day (pages / clicks)')
+  const perDay = new Map()
+  for (const row of byDay) {
+    const entry = perDay.get(row.day) ?? { day: row.day, pages: 0, clicks: 0 }
+    entry[row.kind] = Number(row.n)
+    perDay.set(row.day, entry)
+  }
+  for (const entry of perDay.values()) console.log(`  ${entry.day}  ${entry.pages} / ${entry.clicks}`)
+}
+const table = (title, rows, key) => {
+  if (!rows.length) return
+  console.log(`\n${title}`)
+  for (const row of rows) console.log(`  ${String(row[key] || '(direct)').padEnd(40)} ${row.n}`)
+}
+table('pages', pages, 'path')
+table('ad clicks', byTarget, 'target')
+table('referrers', byReferer, 'referer')
+table('countries', byCountry, 'country')

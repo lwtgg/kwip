@@ -43,6 +43,14 @@ The Worker serves it at `/api/source-health?generation=<commitId>`, `no-store`, 
 
 Health is a tiebreak only. It may reorder sources inside one quality and locale band, never across a band, and a failing source gets a `degraded` chip while staying selectable and linked. Nothing is removed because of health.
 
+## Traffic counters
+
+The Worker writes one Analytics Engine point per page load and per `/go/` click to `TRACKING` (dataset `kwip_traffic`), tagged with the path, the redirect result, public/internal, country, referrer host and human/bot. Counting is best-effort and never fails the page it counts.
+
+Our own browsing is marked once per browser with `?internal=1` (cleared with `?internal=0`); the cookie keeps it out of every headline. Quote `node scripts/traffic.mjs [days]` for public human pages and clicks — it also prints the internal and bot volume. Raw Cloudflare request analytics are mostly scanner noise (`/wp-admin/install.php`, `/.terraform/*`, `/root/.npmrc`) and should not be quoted as readers.
+
+Cloudflare's Web Analytics beacon is edge auto-injected, so RUM still includes our sessions; the first-party number is the one to report. Body size and sampling: each point is 1, so totals are exact until the free-plan monthly write limit.
+
 ## Reading the logs
 
 Page requests log `page_start` and each cache boundary with the ray, so a request that stalls is matchable to its lines. 5xx counts in raw analytics are **not** user-facing errors: every 504 in the day of 2026-11-21 was `requestSource: edgeWorkerCacheAPI`, Cloudflare's internal record of a `caches.default.match()` miss (its `PUT 204` partner is `cache.put`). Filter `requestSource: eyeball` for real requests; `cache.match` misses appear there as `originResponseStatus: 0`, which is normal and not evidence of a dead origin.

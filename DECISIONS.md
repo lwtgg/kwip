@@ -41,9 +41,10 @@ team's colour, so on that end of the gradient the mark can vanish (measured at 1
 halo of the opposite polarity, mixed to `--banner-logo-halo-contrast` (4) against the field it sits on, so the
 silhouette always has a ring to read against. Provider thumbnails are no
 longer the default art and are not fetched. Home/away decides the sides: away on the left, home on the right. The provider's order is not the display
-order; away-first is the convention every scoreboard uses (Google, ESPN, the fixture name itself), so the
-banner, the card title and the `<h1>` all read the same way round rather than the home side jumping sides
-between sports.
+order; away-first is the convention we follow for listings and the fixture name itself, the same way
+Google and ESPN list a match, while soccer scoreboards such as BBC, Sky and FotMob read home-first —
+so the banner, the card title and the `<h1>` all read the same way round rather than the home side
+jumping sides between sports.
 No match, no logos, a missing colour or a failed logo all degrade to the gradient and the existing
 `PosterFallback` monogram — never to a hole. Logos are hotlinked from the score provider's CDN with an
 explicit box, `loading="lazy"` and `decoding="async"`, and no image proxy. Supersedes rule 8.

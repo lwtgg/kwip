@@ -1673,7 +1673,7 @@ def check_halo_paint(pw, origin, assets):
           const pixel = (x, y) => [...data.slice((Math.round(y) * canvas.width + Math.round(x)) * 4, (Math.round(y) * canvas.width + Math.round(x)) * 4 + 3)];
           const lum = rgb => rgb.map(v => (v / 255) <= 0.04045 ? (v / 255) / 12.92 : (((v / 255) + 0.055) / 1.055) ** 2.4)
             .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-          // The field runs home to away across the card; the ends must be the two colours and the
+          // The field runs away to home across the card; the ends must be the two colours and the
           // middle a blend of them, not one colour flat across most of the banner. The bottom pad is
           // below every line of text, so the sample rows only see the field and the scrim.
           const row = canvas.height - 4;
