@@ -60,8 +60,8 @@ export default defineEventHandler(async event => {
         const away = seed.data?.match?.away?.name
         const home = seed.data?.match?.home?.name
         const heading = typeof away === 'string' && typeof home === 'string'
-          // Same home-first order as the banner and the page heading.
-          ? `${home} vs. ${away}`
+          // Same away-first order as the banner and the page heading.
+          ? `${away} vs. ${home}`
           : seed.data?.name
         if (typeof heading === 'string' && heading) {
           return fallbackDocument(canonical, heading, 'Saved event details are available. The full page took too long to load.')

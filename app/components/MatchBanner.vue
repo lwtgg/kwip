@@ -14,11 +14,11 @@ const match = computed(() => props.stream.match!)
 const initialNow = useState('ui:card-now', () => Math.floor(Date.now() / 1000))
 const art = computed(() => matchBannerStyle(match.value, props.scale))
 // A score is remounted when it changes so its entrance replays; the count keeps the first paint quiet.
-// The template draws home first, so its count is the first one.
+// The template draws away first, so its count is the first one.
 const scoreEpoch = ref([0, 0])
 watch(() => [match.value.away.score, match.value.home.score], ([away, home], [oldAway, oldHome]) => {
-  if (home !== oldHome && oldHome !== undefined) scoreEpoch.value[0]!++
-  if (away !== oldAway && oldAway !== undefined) scoreEpoch.value[1]!++
+  if (away !== oldAway && oldAway !== undefined) scoreEpoch.value[0]!++
+  if (home !== oldHome && oldHome !== undefined) scoreEpoch.value[1]!++
 })
 const cssNumber = (style: CSSStyleDeclaration, name: string, fallback: number) => Number.parseFloat(style.getPropertyValue(name)) || fallback
 /** Width available inside a slot, excluding its gutters. */
@@ -135,7 +135,7 @@ function fitText() {
   const natural = new Map(lines.map(line => [line, line.offsetWidth + 1]))
   const widestScore = Math.max(0, ...scores.map(line => natural.get(line)!))
   const scoreMin = Math.ceil(widestScore * floor)
-  // The home score is on the left, so it is the one with the trailing gutter.
+  // The away score is on the left, so it is the one with the trailing gutter.
   const gutter = scores.length ? parseFloat(getComputedStyle(scores[0]!.parentElement!).paddingInlineEnd) : 0
   const labelMin = Math.ceil(Math.max(...labels.map(line => natural.get(line)!)) * floor)
   const logo = lineup.querySelector('.banner-team > *')!.getBoundingClientRect().width
@@ -197,9 +197,9 @@ function fitText() {
   }
   // The names and the audience share a row only while a word gap separates their text.
   if (audienceLine && !lineup.hasAttribute('data-wide-score-detail') && !wideAudience) {
-    const [home, away] = labels.map(label => label.getBoundingClientRect())
+    const [away, home] = labels.map(label => label.getBoundingClientRect())
     const audience = audienceLine.getBoundingClientRect()
-    if (Math.min(audience.left - home!.right, away!.left - audience.right) < resolveLength(lineup, 'var(--banner-gutter)')) {
+    if (Math.min(audience.left - away!.right, home!.left - audience.right) < resolveLength(lineup, 'var(--banner-gutter)')) {
       lineup.dataset.wideDetail = ''
       lineup.dataset.wideAudience = ''
       fitLine(audienceLine)
@@ -320,7 +320,7 @@ function refitAfterScore(event: AnimationEvent) {
   if (event.animationName === 'banner-score-in') fitText()
 }
 onMounted(() => {
-  for (const [index, side] of [match.value.home, match.value.away].entries()) {
+  for (const [index, side] of [match.value.away, match.value.home].entries()) {
     const image = logoImages[index]
     if (side.logo && image?.complete && image.naturalWidth === 0) failed.value[side.logo] = true
   }
@@ -342,14 +342,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="match-banner" :style="art" :data-scale="scale">
     <div ref="lineupElement" class="banner-lineup" aria-hidden="true">
-      <template v-for="(side, index) in [match.home, match.away]" :key="index">
-        <div class="banner-team" :class="`banner-${index === 0 ? 'home' : 'away'}-team`">
+      <template v-for="(side, index) in [match.away, match.home]" :key="index">
+        <div class="banner-team" :class="`banner-${index === 0 ? 'away' : 'home'}-team`">
           <img v-if="side.logo && !failed[side.logo]" :ref="el => { if (el) logoImages[index] = el as HTMLImageElement }" :src="side.logo" alt="" width="116" height="116"
             loading="lazy" decoding="async" @error="failed[side.logo!] = true">
           <span v-else class="banner-initials"><span class="banner-fit-text">{{ teamInitials(side.name) }}</span></span>
         </div>
-        <span class="banner-abbreviation" :class="`banner-${index === 0 ? 'home' : 'away'}-label`"><span class="banner-fit-text">{{ bannerAbbreviation(side) }}</span></span>
-        <span v-if="content.hasScores" class="banner-score-slot" :class="`banner-${index === 0 ? 'home' : 'away'}-score`">
+        <span class="banner-abbreviation" :class="`banner-${index === 0 ? 'away' : 'home'}-label`"><span class="banner-fit-text">{{ bannerAbbreviation(side) }}</span></span>
+        <span v-if="content.hasScores" class="banner-score-slot" :class="`banner-${index === 0 ? 'away' : 'home'}-score`">
           <span :key="scoreEpoch[index]" class="banner-fit-text banner-score"
             :class="{ 'banner-score-changed': scoreEpoch[index]! }">{{ side.score }}</span>
         </span>
