@@ -49,7 +49,7 @@ The Worker writes one Analytics Engine point per page load and per `/go/` click 
 
 Our own browsing is marked once per browser with `?internal=1` (cleared with `?internal=0`); the cookie keeps it out of every headline. Quote `node scripts/traffic.mjs [days]` for public human pages and clicks — it also prints the internal and bot volume. Raw Cloudflare request analytics are mostly scanner noise (`/wp-admin/install.php`, `/.terraform/*`, `/root/.npmrc`) and should not be quoted as readers.
 
-Cloudflare's Web Analytics beacon is edge auto-injected, so RUM still includes our sessions; the first-party number is the one to report. Body size and sampling: each point is 1, so totals are exact until the free-plan monthly write limit.
+Cloudflare's Web Analytics beacon is edge auto-injected, so RUM still includes our sessions; the first-party number is the one to report. Page and click totals are sample-weighted estimates. Workers Paid includes 10 million data points per month, and Analytics Engine retains data for three months.
 
 ## Reading the logs
 

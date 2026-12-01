@@ -38,18 +38,20 @@ async function query(sql) {
 }
 
 const [byDay, byTarget, byReferer, byCountry, hidden, pages] = await Promise.all([
-  query(`SELECT toDate(timestamp) AS day, if(blob1 = 'click', 'clicks', 'pages') AS kind, count() AS n
+  query(`SELECT toDate(timestamp) AS day,
+           if(blob1 = 'page', 'pages', if(blob3 = 'ok', 'clicks', 'stale')) AS kind,
+           SUM(_sample_interval) AS n
          FROM {dataset} WHERE ${where} GROUP BY day, kind ORDER BY day`),
-  query(`SELECT blob2 AS target, count() AS n FROM {dataset}
-         WHERE ${where} AND blob1 = 'click' GROUP BY target ORDER BY n DESC LIMIT 15`),
-  query(`SELECT blob6 AS referer, count() AS n FROM {dataset}
+  query(`SELECT blob2 AS target, SUM(_sample_interval) AS n FROM {dataset}
+         WHERE ${where} AND blob1 = 'click' AND blob3 = 'ok' GROUP BY target ORDER BY n DESC LIMIT 15`),
+  query(`SELECT blob6 AS referer, SUM(_sample_interval) AS n FROM {dataset}
          WHERE ${where} AND blob6 != '' GROUP BY referer ORDER BY n DESC LIMIT 15`),
-  query(`SELECT blob5 AS country, count() AS n FROM {dataset}
+  query(`SELECT blob5 AS country, SUM(_sample_interval) AS n FROM {dataset}
          WHERE ${where} GROUP BY country ORDER BY n DESC LIMIT 10`),
-  query(`SELECT if(blob4 = 'internal', 'internal', 'bot') AS hidden, count() AS n FROM {dataset}
+  query(`SELECT if(blob4 = 'internal', 'internal', 'bot') AS hidden, SUM(_sample_interval) AS n FROM {dataset}
          WHERE (blob4 != 'public' OR blob7 = 'bot') AND timestamp > NOW() - INTERVAL '${days}' DAY
          GROUP BY hidden`),
-  query(`SELECT blob2 AS path, count() AS n FROM {dataset}
+  query(`SELECT blob2 AS path, SUM(_sample_interval) AS n FROM {dataset}
          WHERE ${where} AND blob1 = 'page' GROUP BY path ORDER BY n DESC LIMIT 15`),
 ])
 
@@ -59,18 +61,18 @@ if (json) {
 }
 
 const total = rows => rows.reduce((sum, row) => sum + Number(row.n), 0)
-console.log(`kwip traffic, last ${days} days (public humans)`)
-console.log(`pages ${total(byDay.filter(row => row.kind === 'pages'))} · ad clicks ${total(byDay.filter(row => row.kind === 'clicks'))}`)
+console.log(`kwip traffic, last ${days} days (public humans, sample-weighted)`)
+console.log(`pages ${total(byDay.filter(row => row.kind === 'pages'))} · ad clicks ${total(byDay.filter(row => row.kind === 'clicks'))} · stale clicks ${total(byDay.filter(row => row.kind === 'stale'))}`)
 console.log(`hidden: ${hidden.map(row => `${row.hidden} ${row.n}`).join(' · ') || 'none'}`)
 if (byDay.length) {
-  console.log('\nby day (pages / clicks)')
+  console.log('\nby day (pages / clicks / stale)')
   const perDay = new Map()
   for (const row of byDay) {
-    const entry = perDay.get(row.day) ?? { day: row.day, pages: 0, clicks: 0 }
+    const entry = perDay.get(row.day) ?? { day: row.day, pages: 0, clicks: 0, stale: 0 }
     entry[row.kind] = Number(row.n)
     perDay.set(row.day, entry)
   }
-  for (const entry of perDay.values()) console.log(`  ${entry.day}  ${entry.pages} / ${entry.clicks}`)
+  for (const entry of perDay.values()) console.log(`  ${entry.day}  ${entry.pages} / ${entry.clicks} / ${entry.stale}`)
 }
 const table = (title, rows, key) => {
   if (!rows.length) return

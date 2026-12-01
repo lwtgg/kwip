@@ -605,9 +605,9 @@ useSeoMeta({
 })
 useOgImage(() => detail.value?.poster, pageHeading)
 
-// Fixture names are away-first ("Away @ Home", "Away vs Home"), so the pair is away then home.
+// Fixture names are away-first ("Away at Home", "Away @ Home", "Away vs Home"), so the pair is away then home.
 function parseMatchup(name: string): [string, string] | undefined {
-  const parts = name.split(/\s+(?:vs\.?|v\.?|@)\s+/i).map((p) => p.trim()).filter(Boolean)
+  const parts = name.split(/\s+(?:vs\.?|v\.?|@|at)\s+/i).map((p) => p.trim()).filter(Boolean)
   return parts.length === 2 ? [parts[0]!, parts[1]!] : undefined
 }
 

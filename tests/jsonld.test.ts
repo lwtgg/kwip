@@ -8,7 +8,7 @@ const event = (name: string) => ({
 } as FeedStreamItem)
 
 test('an away-first fixture name maps to away then home, and names both sides', () => {
-  for (const name of ['Away FC @ Home FC', 'Away FC vs Home FC', 'Away FC vs. Home FC']) {
+  for (const name of ['Away FC @ Home FC', 'Away FC vs Home FC', 'Away FC vs. Home FC', 'Away FC v Home FC', 'Away FC v. Home FC', 'Away FC at Home FC']) {
     const ld = sportsEventLd(event(name), 'https://kwip.fyi/live/football/x')
     assert.deepEqual(ld.competitor.map(team => team.name), ['Away FC', 'Home FC'], name)
     assert.equal(ld.awayTeam?.name, 'Away FC', name)

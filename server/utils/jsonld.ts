@@ -19,9 +19,9 @@ export interface SportsEventLd {
 
 const toIso = (unixSeconds: number) => new Date(unixSeconds * 1000).toISOString()
 
-// Fixture names are away-first: "Away @ Home", "Away vs Home", "Away vs. Home" → two teams, away then home.
+// Fixture names are away-first: "Away at Home", "Away @ Home", "Away vs Home", "Away vs. Home" → two teams, away then home.
 function competitorsFrom(name: string): string[] {
-  const parts = name.split(/\s+(?:vs\.?|v\.?|@)\s+/i).map((p) => p.trim()).filter(Boolean)
+  const parts = name.split(/\s+(?:vs\.?|v\.?|@|at)\s+/i).map((p) => p.trim()).filter(Boolean)
   return parts.length === 2 ? parts : []
 }
 

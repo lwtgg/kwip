@@ -22,3 +22,14 @@ test('crawlers and previewers are classed apart from readers', () => {
   assert.equal(isBot('facebookexternalhit/1.1'), true)
   assert.equal(isBot('Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15'), false)
 })
+
+test('scanner paths are excluded even with a browser Accept header', () => {
+  for (const path of [
+    '/wp-admin/install.php', '/wp-login.php', '/wp-content/uploads', '/wp-includes/',
+    '/.env', '/.env.production', '/.git/HEAD', '/phpmyadmin/', '/xmlrpc.php',
+    '/vendor/phpunit/', '/.terraform/state', '/docker-compose.yml', '/config.json', '/site/',
+  ]) {
+    assert.equal(shouldCount(path, html), false, path)
+  }
+  assert.equal(shouldCount('/live/football/site-derby', html), true)
+})

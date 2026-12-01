@@ -13,13 +13,16 @@ const botPattern = /bot|crawl|spider|slurp|headless|monitor|preview|facebookexte
 const skipPrefix = /^\/(?:_nuxt|__nuxt|api|banners|fonts|favicon|cdn-cgi|go\/)/
 const skipSuffix = /(?:\.js|\.mjs|\.css|\.map|\.json|\.xml|\.txt|\.webmanifest|\.ico|\.png|\.jpg|\.jpeg|\.webp|\.avif|\.svg|\.woff2?)$/i
 
+// Common scanner probes can send the same Accept and User-Agent headers as browsers.
+const scannerPath = /^\/(?:wp-admin|wp-login|wp-content|wp-includes|\.env|\.git|phpmyadmin|xmlrpc|\.terraform|docker-compose|config\.json)(?:[./]|$)|^\/(?:vendor|site)\//i
+
 export function isInternalVisit(event: H3Event) {
   const url = getRequestURL(event)
   return url.searchParams.get('internal') === '1' || getCookie(event, 'kwip_internal') === '1'
 }
 
 export function shouldCount(path: string, accept: string) {
-  if (skipPrefix.test(path) || skipSuffix.test(path)) return false
+  if (skipPrefix.test(path) || skipSuffix.test(path) || scannerPath.test(path)) return false
   return accept.includes('text/html')
 }
 
@@ -48,7 +51,7 @@ export function recordTraffic(event: H3Event, kind: 'page' | 'click', target: st
       }
     }
     tracker.writeDataPoint({
-      // The index is what the sampling query filters on.
+      // Analytics Engine samples independently by index.
       indexes: [`${kind}:${target}`.slice(0, 96)],
       blobs: [
         kind,
