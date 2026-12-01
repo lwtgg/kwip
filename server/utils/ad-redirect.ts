@@ -1,8 +1,10 @@
 import { bannerPlacements, getAdDestination, getBannerCreative, type BannerCreatives } from '../../shared/utils/banner.ts'
 
-export function adClickResult(response: Response, canonicalHost: string): 'ok' | 'stale' {
+export function adClickResult(response: Response, canonicalHost: string, mirrors: readonly string[] = []): 'ok' | 'house' | 'stale' {
   const location = response.headers.get('location')
-  return response.status === 302 && location && location !== canonicalHomepage(canonicalHost) ? 'ok' : 'stale'
+  if (response.status !== 302 || !location || location === canonicalHomepage(canonicalHost)) return 'stale'
+  const host = new URL(location).host
+  return host === canonicalHost.toLowerCase() || mirrors.includes(host) ? 'house' : 'ok'
 }
 
 const canonicalHomepage = (host: string) => `https://${host}/`

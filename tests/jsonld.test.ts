@@ -3,8 +3,8 @@ import test from 'node:test'
 import type { FeedStreamItem } from '../app/composables/useFeed.ts'
 import { sportsEventLd } from '../server/utils/jsonld.ts'
 
-const event = (name: string) => ({
-  name, starts_at: 1764000000, ends_at: 1764003600, category_name: 'Football',
+const event = (name: string, category_name = 'Football') => ({
+  name, starts_at: 1764000000, ends_at: 1764003600, category_name,
 } as FeedStreamItem)
 
 test('an away-first fixture name maps to away then home, and names both sides', () => {
@@ -21,4 +21,13 @@ test('a name with no match-up carries no competitors and no sides', () => {
   assert.deepEqual(ld.competitor, [])
   assert.equal(ld.awayTeam, undefined)
   assert.equal(ld.homeTeam, undefined)
+})
+
+test('at in an individual-sport or venue-based listing creates no teams', () => {
+  for (const [name, category] of [['NASCAR Cup Series at Daytona', 'Motorsport'], ['WWE Raw at MSG', 'Wrestling']] as const) {
+    const ld = sportsEventLd(event(name, category), 'https://kwip.fyi/live/x')
+    assert.deepEqual(ld.competitor, [])
+    assert.equal(ld.awayTeam, undefined)
+    assert.equal(ld.homeTeam, undefined)
+  }
 })

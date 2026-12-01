@@ -129,3 +129,11 @@ test('the handler classifies advertiser redirects as ok and undelivered clicks a
   assert.equal(expired.status, 410)
   assert.equal(adClickResult(expired, host), 'stale')
 })
+
+test('redirects to the canonical site or a mirror count as house clicks', () => {
+  const host = 'kwip.fyi'
+  for (const site of [host, 'kwip.lol']) {
+    const response = adRedirect('play', true, `https://${site}/about#ads`, host)
+    assert.equal(adClickResult(response, host, ['kwip.lol']), 'house')
+  }
+})

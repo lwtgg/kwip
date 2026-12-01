@@ -45,9 +45,9 @@ Health is a tiebreak only. It may reorder sources inside one quality and locale 
 
 ## Traffic counters
 
-The Worker writes one Analytics Engine point per page load and per `/go/` click to `TRACKING` (dataset `kwip_traffic`), tagged with the path, the redirect result, public/internal, country, referrer host and human/bot. Counting is best-effort and never fails the page it counts.
+The Worker writes one Analytics Engine point per successful HTML GET or HEAD on a public page route and per `/go/` click to `TRACKING` (dataset `kwip_traffic`), tagged with the path, the redirect result, public/internal, country, referrer host and human/bot. Counting is best-effort and never fails the page it counts.
 
-Our own browsing is marked once per browser with `?internal=1` (cleared with `?internal=0`); the cookie keeps it out of every headline. Quote `node scripts/traffic.mjs [days]` for public human pages and clicks — it also prints the internal and bot volume. Raw Cloudflare request analytics are mostly scanner noise (`/wp-admin/install.php`, `/.terraform/*`, `/root/.npmrc`) and should not be quoted as readers.
+Our own browsing is marked once per browser with `?internal=1` (cleared with `?internal=0`); the cookie keeps it out of every headline. Quote `node scripts/traffic.mjs [days]` for public human pages and clicks — it also prints house clicks, stale clicks, and the internal and bot volume. Historical rows do not include the page status or click destination, so older in-route 404s and house clicks can remain until retention expires. Raw Cloudflare request analytics are mostly scanner noise (`/wp-admin/install.php`, `/.terraform/*`, `/root/.npmrc`) and should not be quoted as readers.
 
 Cloudflare's Web Analytics beacon is edge auto-injected, so RUM still includes our sessions; the first-party number is the one to report. Page and click totals are sample-weighted estimates. Workers Paid includes 10 million data points per month, and Analytics Engine retains data for three months.
 

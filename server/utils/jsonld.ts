@@ -19,10 +19,18 @@ export interface SportsEventLd {
 
 const toIso = (unixSeconds: number) => new Date(unixSeconds * 1000).toISOString()
 
-// Fixture names are away-first: "Away at Home", "Away @ Home", "Away vs Home", "Away vs. Home" → two teams, away then home.
-function competitorsFrom(name: string): string[] {
-  const parts = name.split(/\s+(?:vs\.?|v\.?|@|at)\s+/i).map((p) => p.trim()).filter(Boolean)
-  return parts.length === 2 ? parts : []
+const teamSports = new Set([
+  'american football', 'australian football', 'baseball', 'basketball', 'cricket',
+  'football', 'hockey', 'ice hockey', 'rugby', 'soccer', 'volleyball',
+])
+
+// Fixture names are away-first. Only team sports use "at" as a fixture separator.
+export function parseMatchup(name: string, category: string): [string, string] | undefined {
+  const separator = teamSports.has(category.trim().toLowerCase())
+    ? /\s+(?:vs\.?|v\.?|@|at)\s+/i
+    : /\s+(?:vs\.?|v\.?|@)\s+/i
+  const parts = name.split(separator).map(part => part.trim()).filter(Boolean)
+  return parts.length === 2 ? [parts[0]!, parts[1]!] : undefined
 }
 
 /**
@@ -30,7 +38,8 @@ function competitorsFrom(name: string): string[] {
  * `canonicalUrl` is the absolute canonical URL of the player page (rule 13).
  */
 export function sportsEventLd(stream: FeedStreamItem, canonicalUrl: string): SportsEventLd {
-  const [away, home] = competitorsFrom(stream.name)
+  const teams = parseMatchup(stream.name, stream.category_name) ?? []
+  const [away, home] = teams
   const ld: SportsEventLd = {
     '@context': 'https://schema.org',
     '@type': 'SportsEvent',
@@ -41,7 +50,7 @@ export function sportsEventLd(stream: FeedStreamItem, canonicalUrl: string): Spo
     eventStatus: 'https://schema.org/EventScheduled',
     eventAttendanceMode: 'https://schema.org/OnlineEventAttendanceMode',
     location: { '@type': 'VirtualLocation', url: canonicalUrl },
-    competitor: competitorsFrom(stream.name).map((name) => ({ '@type': 'SportsTeam', name })),
+    competitor: teams.map((name) => ({ '@type': 'SportsTeam', name })),
   }
   // Home and away are explicit rather than implied by `competitor` order.
   if (away && home) {

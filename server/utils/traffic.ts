@@ -1,4 +1,6 @@
 import type { H3Event } from 'h3'
+import { getCookie, getRequestHeader, getRequestURL, getResponseHeader, getResponseStatus } from 'h3'
+import { exactPages, excludedExtensions, nestedPages, singleSegmentPages } from '../../shared/utils/traffic-paths.mjs'
 
 // Only the two fields this file touches; the real binding has more.
 type TrafficTracker = {
@@ -9,34 +11,54 @@ type TrafficEnv = { TRACKING?: TrafficTracker }
 
 // Search engine and preview crawlers still count, but are separated in every report: they are not readers.
 const botPattern = /bot|crawl|spider|slurp|headless|monitor|preview|facebookexternalhit|curl|wget|python-requests/i
-// A page load, not a subresource or a machine endpoint. `/go/` is counted on its own.
-const skipPrefix = /^\/(?:_nuxt|__nuxt|api|banners|fonts|favicon|cdn-cgi|go\/)/
-const skipSuffix = /(?:\.js|\.mjs|\.css|\.map|\.json|\.xml|\.txt|\.webmanifest|\.ico|\.png|\.jpg|\.jpeg|\.webp|\.avif|\.svg|\.woff2?)$/i
-
-// Common scanner probes can send the same Accept and User-Agent headers as browsers.
-const scannerPath = /^\/(?:wp-admin|wp-login|wp-content|wp-includes|\.env|\.git|phpmyadmin|xmlrpc|\.terraform|docker-compose|config\.json)(?:[./]|$)|^\/(?:vendor|site)\//i
+const pagePath = Symbol('trafficPage')
+type PageVisit = { path: string; internal: boolean }
+type TrafficContext = H3Event['context'] & { [pagePath]?: PageVisit }
+const skipSuffix = new RegExp(`[.](?:${excludedExtensions.join('|')})$`, 'i')
 
 export function isInternalVisit(event: H3Event) {
   const url = getRequestURL(event)
-  return url.searchParams.get('internal') === '1' || getCookie(event, 'kwip_internal') === '1'
+  const flag = url.searchParams.get('internal')
+  if (flag === '1' || flag === '0') return flag === '1'
+  return getCookie(event, 'kwip_internal') === '1'
 }
 
 export function shouldCount(path: string, accept: string) {
-  if (skipPrefix.test(path) || skipSuffix.test(path) || scannerPath.test(path)) return false
-  return accept.includes('text/html')
+  if (!accept.includes('text/html') || path.includes('//')) return false
+  const normalized = path.toLowerCase().replace(/\/$/, '') || '/'
+  if (skipSuffix.test(normalized)) return false
+  const parts = normalized.split('/')
+  const prefix = '/' + parts[1]
+  return exactPages.includes(normalized) ||
+    (parts.length === 3 && singleSegmentPages.includes(prefix)) ||
+    (parts.length >= 3 && nestedPages.includes(prefix))
 }
 
 export function isBot(userAgent: string) {
   return botPattern.test(userAgent)
 }
 
-export function isPageLoad(event: H3Event) {
-  if (event.method !== 'GET' && event.method !== 'HEAD') return false
-  return shouldCount(getRequestURL(event).pathname, getRequestHeader(event, 'accept') ?? '')
+export function capturePageVisit(event: H3Event, path: string) {
+  if (event.method !== 'GET' && event.method !== 'HEAD') return
+  if (!shouldCount(path, getRequestHeader(event, 'accept') ?? '')) return
+  // The renderer can rewrite the request URL for the cache key.
+  const context: TrafficContext = event.context
+  context[pagePath] = { path, internal: isInternalVisit(event) }
+}
+
+export function recordPageResponse(event: H3Event, body: unknown) {
+  const context: TrafficContext = event.context
+  const visit = context[pagePath]
+  if (!visit) return
+  const status = body instanceof Response ? body.status : getResponseStatus(event)
+  const contentType = body instanceof Response ? body.headers.get('content-type') : getResponseHeader(event, 'content-type')
+  if (status === 200 && typeof contentType === 'string' && contentType.startsWith('text/html')) {
+    recordTraffic(event, 'page', visit.path, 'ok', visit.internal)
+  }
 }
 
 // One point per page load or ad click. A dropped counter must never fail the page it counts.
-export function recordTraffic(event: H3Event, kind: 'page' | 'click', target: string, result = 'ok') {
+export function recordTraffic(event: H3Event, kind: 'page' | 'click', target: string, result = 'ok', internal?: boolean) {
   // No binding outside Workers (the node-server escape hatch) means no counters, not a broken page.
   const tracker = (event.context.cloudflare?.env as TrafficEnv | undefined)?.TRACKING
   if (!tracker) return
@@ -57,7 +79,7 @@ export function recordTraffic(event: H3Event, kind: 'page' | 'click', target: st
         kind,
         target.slice(0, 120),
         result,
-        isInternalVisit(event) ? 'internal' : 'public',
+        (internal ?? isInternalVisit(event)) ? 'internal' : 'public',
         getRequestHeader(event, 'cf-ipcountry') ?? '',
         referer,
         botPattern.test(getRequestHeader(event, 'user-agent') ?? '') ? 'bot' : 'human',

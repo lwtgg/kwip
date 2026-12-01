@@ -1,3 +1,4 @@
+import domains from '../../public/domains.json'
 import { adClickResult, adRedirect } from '../utils/ad-redirect'
 import { recordTraffic } from '../utils/traffic'
 
@@ -12,6 +13,6 @@ export default defineEventHandler((event) => {
     config.public.bannerCreatives,
     getQuery(event).creative,
   )
-  recordTraffic(event, 'click', placement ?? 'unknown', adClickResult(response, config.public.canonicalHost))
+  recordTraffic(event, 'click', placement ?? 'unknown', adClickResult(response, config.public.canonicalHost, domains.mirrors))
   return response
 })
