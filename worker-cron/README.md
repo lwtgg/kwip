@@ -7,8 +7,10 @@ is at most ~6 minutes behind the provider instead of a quarter of an hour.
 GitHub's workflow schedule remains enabled.
 
 Each dispatch first claims a conditional reservation in R2. A manifest
-timestamp later than the reservation's attempt time clears it, even when
-the manifest is stale again. While a reservation is unresolved, the Worker
+timestamp later than the reservation's attempt time resolves it. On a stale
+tick, the Worker checks that GitHub is idle and conditionally replaces the
+old reservation with the next attempt in the same tick. While a reservation
+is unresolved, the Worker
 checks GitHub every tick. It finds the dispatch by its unique workflow run
 title and saves the GitHub run ID for subsequent lookups. A completed matching
 run or explicit rejection clears the reservation. Empty results and lookup
@@ -132,7 +134,7 @@ A failed cleanup logs `intentResetError` and keeps intent for reconciliation.
 Tick state includes the alert lifecycle. A healthy tick has a fresh manifest
 and no open, pending, or recovering alert; it spends its normal second read on
 alert state instead of the reservation and performs no extra requests or writes.
-The next stale tick can still clear any reservation whose manifest advanced.
+The next stale tick can replace an advanced reservation and dispatch.
 A fresh manifest with an unresolved alert or independent failure observation enters recovery and stays there until
 the issue and its durable state are reconciled. Recovery searches and closes the
 issue in one PATCH, appending a line with manifest age and what recovered, then

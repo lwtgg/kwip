@@ -49,7 +49,7 @@ watch([streamResp, listResp], (payloads, previous) => {
   }
 }, { immediate: true, flush: 'sync' })
 
-const { isStale, nowSeconds, retry } = useFeedFreshness(
+const { isStale, nowSeconds, retry, retrying, retryMessage } = useFeedFreshness(
   () => listResp.value?.timestamp,
   freshAt,
   receivedAt,
@@ -751,6 +751,8 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
     <StateBlock
       v-if="isStale && detail"
       variant="stale"
+      :retrying="retrying"
+      :retry-message="retryMessage"
       @retry="handleRetryFeed"
     />
 

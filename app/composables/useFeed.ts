@@ -182,7 +182,7 @@ function useFeedEndpoint<T extends { success: boolean }>(
   const cacheKey = useSixtySecondCacheKey(keyPrefix)
   const crossOrigin = import.meta.client
     && isCrossOriginFeed(config.public.feedBase, requestUrl, resolveEndpoint())
-  const feed = useAsyncData<T & FeedProvenance>(
+  const feed = useAsyncData<T & FeedProvenance & { fromPrevious?: true }>(
     cacheKey,
     async (_app, { signal }) => {
       const endpoint = resolveEndpoint()
@@ -219,7 +219,7 @@ function useFeedEndpoint<T extends { success: boolean }>(
         return await fetchFeed<T>(fetcher, config.public, requestUrl, endpoint, assets)
       } catch (error) {
         if (signal.aborted || key !== cacheKey.value || isSnapshotOmitted(error)) throw error
-        if (previous) return { ...previous, fromCache: true }
+        if (previous) return { ...previous, fromCache: true, fromPrevious: true }
         if (crossOrigin && endpoint.kind !== 'ping') {
           return fetchFeedSnapshot<T>(fetcher, requestUrl, endpoint, requestUrl.host).catch(() => {
             throw error

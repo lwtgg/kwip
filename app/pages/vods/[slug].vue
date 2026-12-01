@@ -41,7 +41,7 @@ watch([vodResp, vodsListResp], (payloads, previous) => {
   }
 }, { immediate: true, flush: 'sync' })
 
-const { isStale, nowSeconds, retry } = useFeedFreshness(
+const { isStale, nowSeconds, retry, retrying, retryMessage } = useFeedFreshness(
   () => vodsListResp.value?.timestamp,
   freshAt,
   receivedAt,
@@ -230,7 +230,9 @@ if (!detail.value && !(validFeedPath('vods', slug.value) && isSnapshotUnavailabl
     <StateBlock
       v-if="isStale && detail"
       variant="stale"
-      message="Archive listings may be out of date. The last update was more than 20 minutes ago."
+      :retrying="retrying"
+      :retry-message="retryMessage"
+      message="Archive listings may be out of date. The last update was at least 15 minutes ago."
       @retry="handleRetryFeed"
     />
 

@@ -18,7 +18,7 @@ watch(data, (next) => {
   }
 }, { immediate: true, flush: 'sync' })
 
-const { isStale, nowSeconds, retry } = useFeedFreshness(
+const { isStale, nowSeconds, retry, retrying, retryMessage } = useFeedFreshness(
   () => data.value?.timestamp,
   freshAt,
   receivedAt,
@@ -188,6 +188,8 @@ useSeoMeta({
       <StateBlock
         v-if="isStale"
         variant="stale"
+        :retrying="retrying"
+        :retry-message="retryMessage"
         @retry="handleRefresh"
       />
 

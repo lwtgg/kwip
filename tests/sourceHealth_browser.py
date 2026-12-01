@@ -414,7 +414,7 @@ def check_stalled_feed(browser, directory, output, width):
                     assert marker in response.text(), path
                     if path == '/':
                         expect(page.get_by_role('status').filter(
-                            has_text='The last update was more than 20 minutes ago.',
+                            has_text='The last update was at least 15 minutes ago.',
                         )).to_be_visible()
                     print(f'Stalled upstream {path} -> HTTP 200 in {elapsed:.2f}s')
                 missing = page.goto(origin + f'/live/{missing_uri}', wait_until='domcontentloaded', timeout=9000)
