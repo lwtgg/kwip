@@ -25,6 +25,7 @@ logs
 
 # Wrangler
 .wrangler
+worker-cron/cron-dispatch-cooldown.json
 
 # Local R2 credentials
 .r2-credentials.json

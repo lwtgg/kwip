@@ -1,4 +1,5 @@
-import { adRedirect } from '../utils/ad-redirect'
+import domains from '../../public/domains.json'
+import { adClickResult, adRedirect } from '../utils/ad-redirect'
 import { recordTraffic } from '../utils/traffic'
 
 export default defineEventHandler((event) => {
@@ -8,11 +9,10 @@ export default defineEventHandler((event) => {
     placement,
     config.public.ads === true,
     config.adDestination,
+    config.public.canonicalHost,
     config.public.bannerCreatives,
     getQuery(event).creative,
   )
-  // A 302 to the homepage is the no-ad fallback, not a delivered click; only a real destination counts.
-  const delivered = response.status === 302 && response.headers.get('location') !== 'https://kwip.fyi/'
-  recordTraffic(event, 'click', placement ?? 'unknown', delivered ? 'ok' : 'stale')
+  recordTraffic(event, 'click', placement ?? 'unknown', adClickResult(response, config.public.canonicalHost, domains.mirrors))
   return response
 })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { canClickUnder, isClickUnderEligible, openClickUnder } from '../app/utils/clickUnder.ts'
-import { adRedirect } from '../server/utils/ad-redirect.ts'
+import { adClickResult, adRedirect } from '../server/utils/ad-redirect.ts'
 
 test('only upcoming and live timed events qualify', () => {
   const timed = { starts_at: 100, ends_at: 200 }
@@ -107,10 +107,33 @@ test('the redirect returns a no-store 302 for known placements and validates run
     ['source', false, target, 'https://kwip.fyi/'],
     ['unknown', true, target, 'https://kwip.fyi/'],
   ] as const) {
-    const response = adRedirect(placement, enabled, destination)
+    const response = adRedirect(placement, enabled, destination, 'kwip.fyi')
     assert.equal(response.status, 302)
     assert.equal(response.headers.get('location'), expected)
     assert.equal(response.headers.get('cache-control'), 'no-store')
     assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
+  }
+})
+
+test('the handler classifies advertiser redirects as ok and undelivered clicks as stale', () => {
+  const host = 'canonical.example'
+  const advertiser = 'https://advertiser.example/'
+  assert.equal(adClickResult(adRedirect('play', true, advertiser, host), host), 'ok')
+
+  const fallback = adRedirect('play', false, advertiser, host)
+  assert.equal(fallback.status, 302)
+  assert.equal(fallback.headers.get('location'), 'https://canonical.example/')
+  assert.equal(adClickResult(fallback, host), 'stale')
+
+  const expired = adRedirect('home-banner', true, '', host)
+  assert.equal(expired.status, 410)
+  assert.equal(adClickResult(expired, host), 'stale')
+})
+
+test('redirects to the canonical site or a mirror count as house clicks', () => {
+  const host = 'kwip.fyi'
+  for (const site of [host, 'www.kwip.fyi', 'kwip.lol', 'www.kwip.lol']) {
+    const response = adRedirect('play', true, `https://${site}/about#ads`, host)
+    assert.equal(adClickResult(response, host, ['kwip.lol']), 'house')
   }
 })

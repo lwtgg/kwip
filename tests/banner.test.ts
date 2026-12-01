@@ -20,7 +20,7 @@ test('missing images keep a labelled box; malformed paths suppress the slot', ()
     assert.equal(banner?.image, '')
     assert.equal(banner?.alt, creative.alt)
     assert.ok(banner?.key)
-    const redirect = adRedirect('home-banner', true, '', { 'home-banner': { ...creative, image } }, banner.key)
+    const redirect = adRedirect('home-banner', true, '', 'kwip.fyi', { 'home-banner': { ...creative, image } }, banner.key)
     assert.equal(redirect.headers.get('location'), creative.destination)
   }
   for (const image of [' ', '/', '/?name=foo', 'relative.webp', 'https://example.com/banner.webp',
@@ -54,7 +54,7 @@ test('banner redirects stay placement-specific and independent of the click-unde
     const banner = getBannerCreative(true, banners, placement)!
     for (const cappedBeforeClick of [false, true]) {
       capped = cappedBeforeClick
-      const response = adRedirect(placement, true, clickUnder, banners, banner.key)
+      const response = adRedirect(placement, true, clickUnder, 'kwip.fyi', banners, banner.key)
       assert.equal(response.status, 302)
       assert.equal(response.headers.get('location'), banner.destination)
       assert.equal(response.headers.get('cache-control'), 'no-store')
@@ -62,8 +62,8 @@ test('banner redirects stay placement-specific and independent of the click-unde
       assert.equal(canClickUnder(true, session, true), !cappedBeforeClick)
     }
   }
-  assert.equal(adRedirect('home-banner', false, clickUnder, banners).headers.get('location'), 'https://kwip.fyi/')
-  assert.equal(adRedirect('source', true, clickUnder, banners).headers.get('location'), clickUnder)
+  assert.equal(adRedirect('home-banner', false, clickUnder, 'kwip.fyi', banners).headers.get('location'), 'https://kwip.fyi/')
+  assert.equal(adRedirect('source', true, clickUnder, 'kwip.fyi', banners).headers.get('location'), clickUnder)
 })
 
 test('stale, missing and substituted creative keys cannot redirect to the current campaign', () => {
@@ -73,10 +73,10 @@ test('stale, missing and substituted creative keys cannot redirect to the curren
   const replacement = { [placement]: { ...creative, destination: 'https://example.com/replacement' } }
   const newKey = getBannerCreative(true, replacement, placement)!.key
   for (const key of [oldKey, undefined, [newKey], 'https://example.com/other']) {
-    const response = adRedirect(placement, true, '', replacement, key)
+    const response = adRedirect(placement, true, '', 'kwip.fyi', replacement, key)
     assert.equal(response.status, 410)
     assert.equal(response.headers.get('location'), null)
     assert.equal(response.headers.get('cache-control'), 'no-store')
   }
-  assert.equal(adRedirect(placement, true, '', replacement, newKey).headers.get('location'), replacement[placement].destination)
+  assert.equal(adRedirect(placement, true, '', 'kwip.fyi', replacement, newKey).headers.get('location'), replacement[placement].destination)
 })

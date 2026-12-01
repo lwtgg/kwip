@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isFreshSnapshotHealth, SNAPSHOT_HEALTH_MAX_AGE_MS, type SnapshotHealth } from '~/utils/snapshotHealth'
 import { NuxtLink } from '#components'
+import { parseMatchup } from '~~/server/utils/jsonld'
 import { validFeedPath } from '~~/server/utils/feed-path'
 import { isSnapshotUnavailable, isSupplementSource, useStream, useVods, type FeedStreamItem } from '~/composables/useFeed'
 import { usePlayerSources, type SourceOption } from '~/composables/usePlayerSources'
@@ -605,12 +606,6 @@ useSeoMeta({
 })
 useOgImage(() => detail.value?.poster, pageHeading)
 
-// Fixture names are away-first ("Away @ Home", "Away vs Home"), so the pair is away then home.
-function parseMatchup(name: string): [string, string] | undefined {
-  const parts = name.split(/\s+(?:vs\.?|v\.?|@)\s+/i).map((p) => p.trim()).filter(Boolean)
-  return parts.length === 2 ? [parts[0]!, parts[1]!] : undefined
-}
-
 // Review #12: omit `startDate` / `endDate` for 24/7 channels (`starts_at === 0`), and omit `competitor` when there is no matchup.
 const sportsEventJsonLd = computed(() => {
   const d = detail.value
@@ -639,7 +634,7 @@ const sportsEventJsonLd = computed(() => {
   }
   const sides = d.match
     ? [d.match.away.name, d.match.home.name] as const
-    : parseMatchup(d.name)
+    : parseMatchup(d.name, d.category_name)
   if (sides) {
     const [away, home] = sides
     ld.competitor = [

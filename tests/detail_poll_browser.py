@@ -292,6 +292,40 @@ def check_stale_refresh(browser, origin, fixtures):
         calls.pop().fulfill(json=dict(stale, timestamp=base, fromCache=True, fromSnapshot=True))
         expect(notice).to_have_count(0)
 
+def structured_data(browser, origin, fixtures):
+    item = copy.deepcopy(fixtures.detail)
+    listing = copy.deepcopy(fixtures.listing)
+    listing['timestamp'] = fixtures.base
+    name = 'Basketball at the Arena'
+    fields = dict(name=name, starts_at=fixtures.base - 60, ends_at=fixtures.base + 3600)
+    item['data'].update(fields)
+    item['data'].pop('match', None)
+    for category in listing['streams']:
+        for event in category['streams']:
+            if event['uri_name'] == URI:
+                event.update(fields)
+                event.pop('match', None)
+    (fixtures.assets / 'stream.json').write_text(json.dumps(item))
+    (fixtures.assets / 'streams.json').write_text(json.dumps(listing))
+
+    page = browser.new_page()
+    try:
+        assert page.goto(origin + '/c/basketball', wait_until='domcontentloaded').ok
+        assert name in page.locator('main').inner_text()
+        payloads = page.locator('script[type="application/ld+json"]').all_text_contents()
+        assert all(json.loads(payload).get('@type') != 'SportsEvent' for payload in payloads)
+
+        item['data']['name'] = 'Basketball showcase'
+        (fixtures.assets / 'stream.json').write_text(json.dumps(item))
+        assert page.goto(f'{origin}/live/{URI}', wait_until='domcontentloaded').ok
+        payloads = page.locator('script[type="application/ld+json"]').all_text_contents()
+        event = next(data for payload in payloads if (data := json.loads(payload)).get('@type') == 'SportsEvent')
+        assert event['name'] == item['data']['name']
+        assert all(field not in event for field in ('competitor', 'awayTeam', 'homeTeam'))
+        print('Category and no-matchup detail structured data passed', flush=True)
+    finally:
+        page.close()
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -304,6 +338,7 @@ def main():
             fixtures = Fixtures(directory / 'poll-assets', int(time.time()))
             browser = pw.chromium.launch()
             try:
+                structured_data(browser, origin, fixtures)
                 print('kickoff and whistle:', flush=True)
                 kickoff_and_whistle(browser, origin, fixtures, failures, evidence)
                 print('pill contradictions:', flush=True)
