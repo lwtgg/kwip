@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { getCookie, getRequestHeader, getRequestURL, getResponseHeader, getResponseStatus } from 'h3'
-import { exactPages, excludedExtensions, nestedPages, singleSegmentPages } from '../../shared/utils/traffic-paths.mjs'
+import { categoryPage, exactPages, excludedExtensions, nestedPages, singleSegmentPages } from '../../shared/utils/traffic-paths.mjs'
 
 // Only the two fields this file touches; the real binding has more.
 type TrafficTracker = {
@@ -29,6 +29,7 @@ export function shouldCount(path: string, accept: string) {
   if (skipSuffix.test(normalized)) return false
   const parts = normalized.split('/')
   const prefix = '/' + parts[1]
+  if (prefix === categoryPage && normalized.includes('.')) return false
   return exactPages.includes(normalized) ||
     (parts.length === 3 && singleSegmentPages.includes(prefix)) ||
     (parts.length >= 3 && nestedPages.includes(prefix))

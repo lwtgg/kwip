@@ -18,6 +18,14 @@ test('page loads count, subresources and machine paths do not', () => {
   assert.equal(shouldCount('/c/football', '*/*'), false)
 })
 
+test('category traffic permits real slugs with an optional trailing slash and rejects dotted paths', () => {
+  assert.equal(shouldCount('/c/basketball', html), true)
+  assert.equal(shouldCount('/c/Basketball/', html), true)
+  assert.equal(shouldCount('/c/.env', html), false)
+  assert.equal(shouldCount('/c/wp-login.php', html), false)
+  assert.equal(shouldCount('/c/wp-login.php/', html), false)
+})
+
 test('crawlers and previewers are classed apart from readers', () => {
   assert.equal(isBot('Mozilla/5.0 (compatible; Googlebot/2.1)'), true)
   assert.equal(isBot('facebookexternalhit/1.1'), true)

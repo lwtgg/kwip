@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { FeedStreamItem } from '../app/composables/useFeed.ts'
-import { sportsEventLd } from '../server/utils/jsonld.ts'
+import { parseMatchup, sportsEventLd } from '../server/utils/jsonld.ts'
 
 const event = (name: string, category_name = 'Football') => ({
   name, starts_at: 1764000000, ends_at: 1764003600, category_name,
@@ -30,4 +30,9 @@ test('at in an individual-sport or venue-based listing creates no teams', () => 
     assert.equal(ld.awayTeam, undefined)
     assert.equal(ld.homeTeam, undefined)
   }
+})
+
+test('an unspecified category preserves explicit matchups and leaves at unsplit', () => {
+  assert.deepEqual(parseMatchup('Away vs Home'), ['Away', 'Home'])
+  assert.equal(parseMatchup('Away at Home'), undefined)
 })

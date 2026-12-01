@@ -25,7 +25,7 @@ const teamSports = new Set([
 ])
 
 // Fixture names are away-first. Only team sports use "at" as a fixture separator.
-export function parseMatchup(name: string, category: string): [string, string] | undefined {
+export function parseMatchup(name: string, category = ''): [string, string] | undefined {
   const separator = teamSports.has(category.trim().toLowerCase())
     ? /\s+(?:vs\.?|v\.?|@|at)\s+/i
     : /\s+(?:vs\.?|v\.?|@)\s+/i

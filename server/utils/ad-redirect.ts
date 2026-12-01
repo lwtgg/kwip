@@ -3,10 +3,11 @@ import { bannerPlacements, getAdDestination, getBannerCreative, type BannerCreat
 export function adClickResult(response: Response, canonicalHost: string, mirrors: readonly string[] = []): 'ok' | 'house' | 'stale' {
   const location = response.headers.get('location')
   if (response.status !== 302 || !location || location === canonicalHomepage(canonicalHost)) return 'stale'
-  const host = new URL(location).host
-  return host === canonicalHost.toLowerCase() || mirrors.includes(host) ? 'house' : 'ok'
+  const host = siteHost(new URL(location).host)
+  return host === siteHost(canonicalHost) || mirrors.some(mirror => siteHost(mirror) === host) ? 'house' : 'ok'
 }
 
+const siteHost = (host: string) => host.toLowerCase().replace(/^www[.]/, '')
 const canonicalHomepage = (host: string) => `https://${host}/`
 
 export function adRedirect(
