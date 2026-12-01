@@ -3,9 +3,10 @@ import type { MaybeRefOrGetter, Ref } from 'vue'
 // Two dispatch runs plus two runs' execution. The pinger ticks every five minutes and a publish takes
 // about two, so a healthy generation reaches eleven minutes old; ten fired on healthy publishes.
 const staleAfterSeconds = 15 * 60
+const retryMessageSeconds = 60
 const currentSeconds = () => Math.floor(Date.now() / 1000)
 
-type RefreshPayload = { timestamp?: number; fromCache?: boolean } | null | undefined
+type RefreshPayload = { fromCache?: boolean; fromSnapshot?: boolean; fromPrevious?: boolean } | null | undefined
 
 export function useFeedFreshness(
   origin: MaybeRefOrGetter<number | null | undefined>,
@@ -14,8 +15,13 @@ export function useFeedFreshness(
 ) {
   const initialNow = useState('feed-initial-now', currentSeconds)
   const clientNow = ref<number | null>(null)
-  const acknowledgedAt = ref<number | null>(null)
+  const retrying = ref(false)
+  const retryFeedback = ref<{ message: string; at: number } | null>(null)
   const nowSeconds = computed(() => clientNow.value ?? initialNow.value)
+  const retryMessage = computed(() => {
+    const feedback = retryFeedback.value
+    return feedback && nowSeconds.value - feedback.at < retryMessageSeconds ? feedback.message : ''
+  })
   let clockTimer: ReturnType<typeof setInterval> | undefined
 
   onMounted(() => {
@@ -28,27 +34,41 @@ export function useFeedFreshness(
   onBeforeUnmount(() => clearInterval(clockTimer))
 
   const isStale = computed(() => {
-    const now = nowSeconds.value
-    if (acknowledgedAt.value !== null && now - acknowledgedAt.value < staleAfterSeconds) {
-      return false
-    }
-
     const anchor = toValue(origin) ?? freshAt.value ?? receivedAt.value
-    return anchor !== null && now - anchor >= staleAfterSeconds
+    return anchor != null && nowSeconds.value - anchor >= staleAfterSeconds
   })
 
   async function retry(
     refresh: () => Promise<unknown>,
     getPayloads: () => RefreshPayload[],
   ) {
-    await refresh()
-    if (getPayloads().some(payload => !payload || payload.fromCache)) return
-
-    const completedAt = currentSeconds()
-    clientNow.value = completedAt
-    if (isStale.value) acknowledgedAt.value = completedAt
-    freshAt.value = completedAt
+    if (retrying.value) return
+    const previous = toValue(origin)
+    retrying.value = true
+    retryFeedback.value = null
+    let message = ''
+    try {
+      await refresh()
+      const payloads = getPayloads()
+      const current = toValue(origin)
+      if (payloads.some(payload => !payload || payload.fromPrevious || (payload.fromCache && !payload.fromSnapshot))) {
+        message = 'Unable to check for new listings. Try again.'
+      } else if (current != null && (previous == null || current > previous)) {
+        message = 'Newer listings loaded.'
+      } else if (current == null && payloads.every(payload => !payload?.fromCache)) {
+        freshAt.value = currentSeconds()
+      } else {
+        message = 'Checked just now — no newer listing'
+      }
+    } catch {
+      message = 'Unable to check for new listings. Try again.'
+    } finally {
+      const completedAt = currentSeconds()
+      clientNow.value = completedAt
+      retryFeedback.value = message ? { message, at: completedAt } : null
+      retrying.value = false
+    }
   }
 
-  return { isStale, nowSeconds, retry }
+  return { isStale, nowSeconds, retry, retrying, retryMessage }
 }

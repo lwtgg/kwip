@@ -17,7 +17,7 @@ watch(data, (next) => {
   }
 }, { immediate: true, flush: 'sync' })
 
-const { isStale, nowSeconds, retry } = useFeedFreshness(
+const { isStale, nowSeconds, retry, retrying, retryMessage } = useFeedFreshness(
   () => data.value?.timestamp,
   freshAt,
   receivedAt,
@@ -140,7 +140,9 @@ useSeoMeta({
       <StateBlock
         v-if="isStale"
         variant="stale"
-        message="Archive listings may be out of date. The last update was more than 20 minutes ago."
+        :retrying="retrying"
+        :retry-message="retryMessage"
+        message="Archive listings may be out of date. The last update was at least 15 minutes ago."
         @retry="handleRefresh"
       />
 

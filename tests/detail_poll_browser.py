@@ -261,6 +261,38 @@ def pill_contradictions(browser, origin, fixtures, failures, evidence):
         page.close()
 
 
+def check_stale_refresh(browser, origin, fixtures):
+    base = fixtures.base
+    fixtures.write('post', 80, 79, 'Final', base - 3600, base - 60)
+    path = fixtures.assets / 'streams.json'
+    stale = dict(json.loads(path.read_text()), timestamp=base - 960)
+    path.write_text(json.dumps(stale))
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.goto(origin, wait_until='networkidle')
+        page.wait_for_selector('html[data-hydrated]')
+        notice = page.get_by_role('status').filter(has_text='The last update was at least 15 minutes ago.')
+        refresh = notice.get_by_role('button')
+        calls = []
+        page.route(f'{origin}{LIST}', lambda route: calls.append(route))
+
+        refresh.click()
+        expect(refresh).to_be_disabled()
+        expect(refresh).to_have_attribute('aria-busy', 'true')
+        expect(refresh).to_have_text('Checking…')
+        assert len(calls) == 1, len(calls)
+        calls.pop().fulfill(json=dict(stale, fromCache=True, fromSnapshot=True))
+        expect(notice).to_contain_text('Checked just now — no newer listing')
+        expect(refresh).to_be_enabled()
+        expect(refresh).to_have_attribute('aria-busy', 'false')
+
+        refresh.click()
+        expect(refresh).to_be_disabled()
+        assert len(calls) == 1, len(calls)
+        calls.pop().fulfill(json=dict(stale, timestamp=base, fromCache=True, fromSnapshot=True))
+        expect(notice).to_have_count(0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -276,6 +308,8 @@ def main():
                 kickoff_and_whistle(browser, origin, fixtures, failures, evidence)
                 print('pill contradictions:', flush=True)
                 pill_contradictions(browser, origin, fixtures, failures, evidence)
+                print('stale refresh feedback:', flush=True)
+                check_stale_refresh(browser, origin, fixtures)
             finally:
                 browser.close()
     print('requests:', json.dumps(evidence, indent=2))

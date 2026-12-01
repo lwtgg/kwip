@@ -137,7 +137,7 @@ export async function runTick(env, now, request = fetch, context) {
     bucket ??= bucketClient(env, request)
     if (context) context.bucket = bucket
     // The watchdog spends the normal second healthy read on alert state.
-    // A fresh manifest still releases an old reservation on the next stale tick.
+    // The next stale tick can replace an advanced reservation and dispatch.
     if (context && freshness.decision === 'fresh') return { ...freshness, dispatch }
 
     stage = 'cooldown-read'
@@ -151,6 +151,7 @@ export async function runTick(env, now, request = fetch, context) {
     const legacyAttemptAt = Number.isSafeInteger(record?.until) ? record.until - legacyCooldownMs : null
     const attemptAt = record?.attemptAt ?? legacyAttemptAt
     const unresolved = Number.isSafeInteger(attemptAt) && attemptAt >= 0 && attemptAt <= now + maxClockSkewMs
+    const manifestAdvanced = unresolved && Date.parse(verifiedAt) > attemptAt
     const cleared = Number.isSafeInteger(record?.clearedAt)
     const release = async (previous, decision) => {
       stage = 'cooldown-release'
@@ -159,10 +160,10 @@ export async function runTick(env, now, request = fetch, context) {
       return { ageMs, decision: released ? decision : 'cooldown', dispatch }
     }
 
-    if (unresolved && Date.parse(verifiedAt) > attemptAt) {
-      return await release(cooldown, 'manifest-advanced')
+    if (freshness.decision === 'fresh') {
+      if (manifestAdvanced) return await release(cooldown, 'manifest-advanced')
+      if (!unresolved) return { ...freshness, dispatch }
     }
-    if (!unresolved && freshness.decision === 'fresh') return { ...freshness, dispatch }
 
     const github = (path, options = {}) => {
       if (!env.GITHUB_REFRESH_TOKEN) throw new TickFailure('missing-github-token')
@@ -179,7 +180,7 @@ export async function runTick(env, now, request = fetch, context) {
         },
       })
     }
-    if (unresolved) {
+    if (unresolved && !manifestAdvanced) {
       stage = 'reconcile-run'
       const { attemptId, runId } = record
       const misses = Number.isSafeInteger(record.unresolvedTicks) && record.unresolvedTicks > 0
@@ -302,7 +303,8 @@ export async function runTick(env, now, request = fetch, context) {
       }
     }
 
-    // Reserve only after the idle check, using the ETag from this tick.
+    // Replace an advanced reservation in the same conditional write that claims
+    // the next attempt. A competing tick must win the ETag check before posting.
     stage = 'cooldown-write'
     const attemptId = crypto.randomUUID()
     const claim = await bucket.writeReservation({ attemptAt: now, attemptId }, cooldown)
@@ -320,7 +322,7 @@ export async function runTick(env, now, request = fetch, context) {
     if (response.ok) {
       return {
         ageMs, decision: 'dispatch', dispatch: 'accepted', status: response.status,
-        ...(cooldown && !cleared ? { reason: 'cooldown-repaired' } : {}),
+        ...(cooldown && !cleared && !manifestAdvanced ? { reason: 'cooldown-repaired' } : {}),
       }
     }
 

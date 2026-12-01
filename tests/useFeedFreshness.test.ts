@@ -24,31 +24,51 @@ for (const [age, stale] of [[899, false], [900, true]] as const) {
   })
 }
 
-test('a successful retry acknowledges a stale snapshot with an unchanged origin', async (context) => {
+test('retry reports an unchanged snapshot and keeps the stale notice', async (context) => {
   const completedAt = publishedAt + 901
   context.mock.method(Date, 'now', () => completedAt * 1_000)
   const freshAt = ref<number | null>(null)
-  const { isStale, retry } = useFeedFreshness(publishedAt, freshAt, ref(null))
+  const { isStale, retry, retrying, retryMessage } = useFeedFreshness(publishedAt, freshAt, ref(null))
 
   assert.equal(isStale.value, true)
-  await retry(async () => {}, () => [{ fromCache: true }])
+  let finish!: () => void
+  const response = new Promise<void>(resolve => { finish = resolve })
+  const attempt = retry(() => response, () => [{ fromCache: true, fromSnapshot: true }])
+  assert.equal(retrying.value, true)
+  assert.equal(retryMessage.value, '')
+  await retry(() => assert.fail('an in-flight retry must not start another request'), () => [])
+  finish()
+  await attempt
+  assert.equal(retrying.value, false)
+  assert.equal(retryMessage.value, 'Checked just now — no newer listing')
   assert.equal(isStale.value, true)
   assert.equal(freshAt.value, null)
-
-  await retry(async () => {}, () => [{ fromCache: false }])
-  assert.equal(isStale.value, false)
-  assert.equal(freshAt.value, completedAt)
 })
 
 test('a retry answer with a newer timestamp clears the notice even from cache', async (context) => {
   const completedAt = publishedAt + 901
   context.mock.method(Date, 'now', () => completedAt * 1_000)
   const origin = ref<number | null>(publishedAt)
-  const { isStale, retry } = useFeedFreshness(origin, ref(null), ref(null))
+  const { isStale, retry, retrying, retryMessage } = useFeedFreshness(origin, ref(null), ref(null))
 
   assert.equal(isStale.value, true)
   // Production /api/feed/streams always answers fromCache: true; only the timestamp moves.
   const newer = publishedAt + 300
-  await retry(async () => { origin.value = newer }, () => [{ timestamp: newer, fromCache: true }])
+  await retry(async () => { origin.value = newer }, () => [{ fromCache: true, fromSnapshot: true }])
   assert.equal(isStale.value, false)
+  assert.equal(retrying.value, false)
+  assert.equal(retryMessage.value, 'Newer listings loaded.')
+})
+
+test('retry distinguishes a failed request and a local fallback from a checked snapshot', async () => {
+  const { retry, retrying, retryMessage } = useFeedFreshness(publishedAt, ref(null), ref(null))
+  await retry(async () => { throw new Error('offline') }, () => [])
+  assert.equal(retrying.value, false)
+  assert.equal(retryMessage.value, 'Unable to check for new listings. Try again.')
+
+  await retry(async () => {}, () => [{ fromCache: true }])
+  assert.equal(retryMessage.value, 'Unable to check for new listings. Try again.')
+
+  await retry(async () => {}, () => [{ fromCache: true, fromSnapshot: true, fromPrevious: true }])
+  assert.equal(retryMessage.value, 'Unable to check for new listings. Try again.')
 })

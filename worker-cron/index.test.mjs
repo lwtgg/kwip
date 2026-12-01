@@ -297,14 +297,33 @@ const reservation = (value = { attemptAt: now }) => Response.json(value, {
   headers: { ETag: '"claim"' },
 })
 
-test('manifest advancement clears the reservation even when the manifest is stale again', async () => {
-  for (const tick of [now + 5 * minute, now + 20 * minute]) {
-    const http = fixture(Response.json({ listsVerifiedAt: timestamp(-1) }), reservation(), written())
-    assert.equal((await runTick(env, tick, http.fetch)).decision, 'manifest-advanced')
-    const release = http.requests.at(-1)
-    assert.equal(release.headers.get('if-match'), '"claim"')
-    assert.deepEqual(await release.json(), { clearedAt: tick })
-    assert.equal(http.requests.length, 3)
+test('a fresh manifest clears an advanced reservation', async () => {
+  const tick = now + 5 * minute
+  const http = fixture(Response.json({ listsVerifiedAt: timestamp(-1) }), reservation(), written())
+  assert.equal((await runTick(env, tick, http.fetch)).decision, 'manifest-advanced')
+  const release = http.requests.at(-1)
+  assert.equal(release.headers.get('if-match'), '"claim"')
+  assert.deepEqual(await release.json(), { clearedAt: tick })
+  assert.equal(http.requests.length, 3)
+})
+
+test('a stale tick dispatches immediately when the manifest advanced past the previous reservation', async () => {
+  const tick = now + 10 * minute
+  for (const conflict of [false, true]) {
+    const claimResponse = conflict ? new Response(null, { status: 412 }) : written()
+    const http = fixture(Response.json({ listsVerifiedAt: timestamp(-1) }), reservation(),
+      ...idle(), claimResponse, ...(conflict ? [] : [accepted()]))
+    const result = await runTick(env, tick, http.fetch)
+    assert.equal(result.decision, conflict ? 'cooldown' : 'dispatch')
+    assert.equal(result.dispatch, conflict ? 'skipped' : 'accepted')
+    assert.equal(http.requests.length, conflict ? 8 : 9)
+    const claim = http.requests[7]
+    assert.equal(claim.headers.get('if-match'), '"claim"')
+    const { attemptAt, attemptId } = await claim.json()
+    assert.equal(attemptAt, tick)
+    if (!conflict) {
+      assert.deepEqual(await http.requests[8].json(), { ref: 'main', inputs: { cron_attempt: attemptId } })
+    }
   }
 })
 

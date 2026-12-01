@@ -3,6 +3,8 @@ const props = withDefaults(defineProps<{
   variant: 'skeleton' | 'empty' | 'error' | 'stale' | 'not-found'
   rows?: number
   message?: string
+  retrying?: boolean
+  retryMessage?: string
   showCurrentEvents?: boolean
 }>(), {
   rows: 4,
@@ -39,13 +41,18 @@ const skeletonCount = computed(() => Math.max(1, props.rows))
     role="status"
     class="flex flex-wrap items-center justify-between gap-x-3 rounded-panel bg-surface-2 px-4 text-metadata text-muted"
   >
-    <span>{{ message || 'Listings may be out of date. The last update was more than 20 minutes ago.' }}</span>
+    <div>
+      <p>{{ message || 'Listings may be out of date. The last update was at least 15 minutes ago.' }}</p>
+      <p v-if="retryMessage">{{ retryMessage }}</p>
+    </div>
     <button
       type="button"
+      :aria-busy="retrying"
+      :disabled="retrying"
       class="min-h-target rounded-control px-2 font-medium text-fg underline hover:decoration-muted"
       @click="emit('retry')"
     >
-      Refresh
+      {{ retrying ? 'Checking…' : 'Refresh' }}
     </button>
   </div>
 
