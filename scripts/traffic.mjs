@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { categoryPage, exactPages, excludedExtensions, nestedPages, singleSegmentPages } from '../shared/utils/traffic-paths.mjs'
+import { categoryPage, categorySlugCharacters, exactPages, excludedExtensions, nestedPages, singleSegmentPages, trafficTargetLimit } from '../shared/utils/traffic-paths.mjs'
 
 const ACCOUNT = '4d5fc2cd7d7993bab1bb9e63cd1b1ce8'
 const DATASET = 'kwip_traffic'
@@ -25,13 +25,20 @@ function token() {
   return match[1]
 }
 
-// Analytics Engine supports LIKE but has no regex match function.
+// Analytics Engine has no regex matcher. Check each stored character after the category prefix.
+// The path shape below allows a slash only at the end.
+const categoryPrefixLength = categoryPage.length + 1
+const validCategoryCharacters = Array.from({ length: trafficTargetLimit - categoryPrefixLength }, (_, index) => {
+  const offset = categoryPrefixLength + index + 1
+  const character = `substring(lower(blob2), ${offset}, 1)`
+  return `(${character} = '' OR position(${character} IN '${categorySlugCharacters}/') > 0)`
+}).join(' AND ')
 const paths = exactPages.flatMap(path => path === '/' ? [path] : [path, path + '/'])
 const pageShape = [
   `lower(blob2) IN (${paths.map(path => `'${path}'`).join(', ')})`,
   ...singleSegmentPages.map(path => {
-    const noDot = path === categoryPage ? " AND blob2 NOT LIKE '%.%'" : ''
-    return `(blob2 ILIKE '${path}/_%' AND blob2 NOT ILIKE '${path}/_%/_%'${noDot})`
+    const validSlug = path === categoryPage ? ` AND ${validCategoryCharacters}` : ''
+    return `(blob2 ILIKE '${path}/_%' AND blob2 NOT ILIKE '${path}/_%/_%'${validSlug})`
   }),
   ...nestedPages.map(path => `blob2 ILIKE '${path}/_%'`),
 ].join(' OR ')

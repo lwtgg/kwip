@@ -36,7 +36,10 @@ test('retry reports an unchanged snapshot and keeps the stale notice', async (co
   const attempt = retry(() => response, () => [{ fromCache: true, fromSnapshot: true }])
   assert.equal(retrying.value, true)
   assert.equal(retryMessage.value, '')
-  await retry(() => assert.fail('an in-flight retry must not start another request'), () => [])
+  const secondRefresh = context.mock.fn(async () => {})
+  await retry(secondRefresh, () => [])
+  assert.equal(secondRefresh.mock.callCount(), 0)
+  assert.equal(retrying.value, true)
   finish()
   await attempt
   assert.equal(retrying.value, false)
