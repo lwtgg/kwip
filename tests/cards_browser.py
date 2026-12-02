@@ -589,7 +589,7 @@ def assert_clean_banner(card, event, oracle, listing_row, allow_growth=False, ro
     expect(card).to_have_accessible_name(re.compile(f'^{re.escape(expected)}$'))
     # The progress bar is decoration here: it must neither be exposed nor leak its value into the name.
     assert card.get_by_role('progressbar').count() == 0
-    has_window = event.get('always_live') != 1 and 0 < event['starts_at'] < event['ends_at']
+    has_window = match['state'] == 'in' and event.get('always_live') != 1 and 0 < event['starts_at'] < event['ends_at']
     assert card.locator('[role=progressbar]').count() == int(has_window)
 
     banner = card.locator('.match-banner')
@@ -1545,7 +1545,7 @@ def check_fixture_ink(pw, origin, assets, fixture, centre_rows):
     if fixture == 'team-name':
         event['name'] = f'{detail} at Arizona Wildcats'
         event['match']['away'].update(name=detail, abbreviation='WOL')
-    asset.write_text(json.dumps(dict(listing, timestamp=now, streams=[dict(group, streams=[event])])))
+    asset.write_text(json.dumps(dict(listing, timestamp=now + FRESH_TIMESTAMP_OFFSET, streams=[dict(group, streams=[event])])))
     results = []
     for engine in ('chromium', 'webkit'):
         browser = getattr(pw, engine).launch()

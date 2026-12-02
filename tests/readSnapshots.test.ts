@@ -363,12 +363,18 @@ test('rejects a detail with an unexpected ID, path, success flag, or source sche
   }
 })
 
-test('an unchanged poll keeps the original payload and timestamp', async () => {
+test('an unchanged publish re-verifies the listing without moving the listing or detail capture clock', async () => {
   const { bucket, manifest } = fixture()
   manifest.commitId = '20261119T000500Z-89abcdef'
   manifest.listsVerifiedAt = '2026-11-19T00:05:00Z'
-  const result = await createSnapshotReader(bucket).read(['streams'])
-  assert.equal(result.payloads.get('streams')?.payload.timestamp, 123)
+  const result = await readFeedGeneration(bucket, requestUrl, requestUrl.host, [...endpoints])
+  const list = result.get(endpoints[0])
+  const item = result.get(endpoints[1])
+
+  assert.equal(list?.timestamp, channels.timestamp)
+  assert.equal(list?.capturedAt, channels.timestamp)
+  assert.equal(item?.capturedAt, channels.timestamp)
+  assert.equal(list?.listsVerifiedAt, Date.parse(manifest.listsVerifiedAt) / 1000)
 })
 
 test('new requests reuse decoded ranges across unchanged publications', async () => {

@@ -17,35 +17,26 @@ export function bannerAbbreviation(side: Match['away']): string {
   return side.abbreviation.trim() || teamInitials(side.name, 3)
 }
 
-/**
- * A provider clock only moves on a publish, so a bare minute would sit still until the next one. Advance
- * the provider's own number by the time since it showed, which is right for a late kickoff and for
- * stoppage (45+2 becomes 45+3) without assuming an exact kickoff or a fixed interval.
- */
-export function matchMinute(detail: string, state: Match['state'], observedAt?: number, now?: number) {
-  const shown = /^(\d+)(?:\+(\d+))?'$/.exec(detail)
-  if (!shown || state !== 'in' || !observedAt || !now || now < observedAt) return detail
-  const advance = Math.floor((now - observedAt) / 60)
-  if (!advance) return detail
-  if (shown[2] === undefined) return `${Number(shown[1]) + advance}'`
-  return `${shown[1]}+${Number(shown[2]) + advance}'`
+/** Sample the clock at the exact second when the generation's displayed minute can change. */
+export function matchClockTick(now?: number, capturedAt = 0) {
+  if (now !== undefined && now >= capturedAt) return now - (now - capturedAt) % 60
 }
 
-/** Remembers when a detail first appeared on a card, so `matchMinute` can count from it. */
-export function detailClock() {
-  let seen = { detail: '', at: 0 }
-  return (detail: string, now?: number) => {
-    if (detail !== seen.detail) seen = { detail, at: now ?? 0 }
-    return seen.at
-  }
+/** Advance only a regulation minute, using the timestamp shared by the generation's pages. */
+export function matchMinute(detail: string, state: Match['state'], capturedAt?: number, now?: number, stale = false) {
+  const shown = /^(\d+)'$/.exec(detail)
+  if (!shown || state !== 'in' || stale || !capturedAt || !now || now < capturedAt) return detail
+  const minute = Number(shown[1])
+  if (minute >= 90) return detail
+  return `${Math.min(90, minute + Math.floor((now - capturedAt) / 60))}'`
 }
 
 export function matchBannerContent(match: Match, viewers: string | number, metric: 'viewers' | 'views', stale: boolean,
-  delayed = false, clock: { observedAt?: number; now?: number } = {}) {
-  const state = delayed && match.state === 'pre' ? delayedState : stateLabels[match.state]
+  delayed = false, clock: { capturedAt?: number; now?: number } = {}) {
+  const state = delayed && match.state === 'pre' ? delayedState : match.state === 'in' && stale ? 'Listed live · Unconfirmed' : stateLabels[match.state]
   const hasScores = match.away.score !== null && match.home.score !== null
-  const shown = matchMinute(match.detail, match.state, clock.observedAt, clock.now)
-  const detail = match.state === 'pre' && !hasScores ? 'vs' : shown === state ? '' : shown
+  const shown = matchMinute(match.detail, match.state, clock.capturedAt, clock.now, stale)
+  const detail = match.state === 'pre' && !hasScores ? 'vs' : shown === stateLabels[match.state] ? '' : shown
   const exact = formatViewersExact(viewers)
   const unit = exact === '1' ? metric.slice(0, -1) : metric
   const compact = formatViewersCompact(viewers)

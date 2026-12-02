@@ -75,3 +75,14 @@ test('retry distinguishes a failed request and a local fallback from a checked s
   await retry(async () => {}, () => [{ fromCache: true, fromSnapshot: true, fromPrevious: true }])
   assert.equal(retryMessage.value, 'Unable to check for new listings. Try again.')
 })
+
+test('a quiet publish clears the stale notice without changing the captured timestamp', (context) => {
+  const now = publishedAt + 901
+  context.mock.method(Date, 'now', () => now * 1_000)
+  const verifiedAt = ref(publishedAt)
+  const { isStale } = useFeedFreshness(publishedAt, ref(null), ref(null), verifiedAt)
+
+  assert.equal(isStale.value, true)
+  verifiedAt.value = now
+  assert.equal(isStale.value, false)
+})

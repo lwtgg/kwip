@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
           <span v-if="line" class="banner-fit-text banner-status-line" :class="{ 'banner-versus': line === 'vs' }"
             :data-hangul="hangul.test(line) ? '' : undefined" :style="{ '--banner-chars': line.length }">{{ line }}</span>
         </div>
-        <div v-if="!stale" class="banner-progress">
+        <div v-if="!stale && stream.match?.state === 'in'" class="banner-progress">
           <LiveProgress :starts-at="stream.starts_at" :ends-at="stream.ends_at" :always-live="stream.always_live" :now="now ?? initialNow" />
         </div>
       </div>

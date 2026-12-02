@@ -12,6 +12,7 @@ export function useFeedFreshness(
   origin: MaybeRefOrGetter<number | null | undefined>,
   freshAt: Ref<number | null>,
   receivedAt: Ref<number | null>,
+  verifiedAt?: MaybeRefOrGetter<number | null | undefined>,
 ) {
   const initialNow = useState('feed-initial-now', currentSeconds)
   const clientNow = ref<number | null>(null)
@@ -33,8 +34,9 @@ export function useFeedFreshness(
 
   onBeforeUnmount(() => clearInterval(clockTimer))
 
+  const verifiedOrigin = () => toValue(verifiedAt) ?? toValue(origin)
   const isStale = computed(() => {
-    const anchor = toValue(origin) ?? freshAt.value ?? receivedAt.value
+    const anchor = verifiedOrigin() ?? freshAt.value ?? receivedAt.value
     return anchor != null && nowSeconds.value - anchor >= staleAfterSeconds
   })
 
@@ -43,14 +45,14 @@ export function useFeedFreshness(
     getPayloads: () => RefreshPayload[],
   ) {
     if (retrying.value) return
-    const previous = toValue(origin)
+    const previous = verifiedOrigin()
     retrying.value = true
     retryFeedback.value = null
     let message = ''
     try {
       await refresh()
       const payloads = getPayloads()
-      const current = toValue(origin)
+      const current = verifiedOrigin()
       if (payloads.some(payload => !payload || payload.fromPrevious || (payload.fromCache && !payload.fromSnapshot))) {
         message = 'Unable to check for new listings. Try again.'
       } else if (current != null && (previous == null || current > previous)) {

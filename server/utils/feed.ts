@@ -39,6 +39,8 @@ interface FeedConfig {
 export interface FeedProvenance {
   fromCache?: true
   fromSnapshot?: true
+  capturedAt?: number
+  listsVerifiedAt?: number
   detailGeneration?: string
   healthGeneration?: string
   hasSnapshotReplay?: true
@@ -485,8 +487,14 @@ export async function readFeedGeneration(
     await withinFeedDeadline(endpoints.at(-1)?.kind ?? 'streams', 'snapshot', FEED_DEADLINES_MS.snapshot, async (signal) => {
       const snapshot = await reader.read(paths)
       signal.throwIfAborted()
+      // The immutable payload ID dates collection, even when a quiet publish re-verifies it.
+      const id = manifest.payloadId
+      const listTimestamp = snapshot.payloads.get('streams')?.payload.timestamp
+      const capturedAt = typeof listTimestamp === 'number' && listTimestamp > 0 ? listTimestamp : Date.parse(`${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)}T${id.slice(9, 11)}:${id.slice(11, 13)}:${id.slice(13, 15)}Z`) / 1000
       for (const [path, entry] of snapshot.payloads) {
         const payload = normalizeSnapshotPayload(path, entry, host)
+        if (path === 'streams') payload.listsVerifiedAt = Math.floor(manifest.listsVerifiedAt / 1000)
+        if ((path === 'streams' || path === streamPath) && Number.isFinite(capturedAt)) payload.capturedAt = capturedAt
         if (path === streamPath) {
           payload.detailGeneration = identity
           if (hasHealth) payload.healthGeneration = identity

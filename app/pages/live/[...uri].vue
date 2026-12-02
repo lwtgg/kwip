@@ -9,7 +9,7 @@ import { sourceHealth, type SourceHealthEntry } from '~/utils/sourceHealth'
 import { playerShieldSandbox, sourceHost, sourceKey, sourceLabel } from '~/utils/sourceIdentity'
 import type { SelectableSourceOption } from '~/components/SourceSelect.vue'
 import { isCachedSupplement, isSupplementHost, loadSupplementSources, type SupplementSource } from '~/utils/strmfree'
-import { detailClock, matchBannerContent } from '~/composables/matchBanner'
+import { matchBannerContent, matchClockTick } from '~/composables/matchBanner'
 import { kickoffDelayed } from '~/composables/useEventWindow'
 import { slugifyCategory } from '~/utils/supplementMatch'
 import { formatViewersExact } from '~/utils/viewers'
@@ -50,14 +50,17 @@ watch([streamResp, listResp], (payloads, previous) => {
   }
 }, { immediate: true, flush: 'sync' })
 
+const listCapture = computed(() => listResp.value?.capturedAt ?? listResp.value?.timestamp)
 const { isStale, nowSeconds, retry, retrying, retryMessage } = useFeedFreshness(
   () => listResp.value?.timestamp,
   freshAt,
   receivedAt,
+  () => listResp.value?.listsVerifiedAt,
 )
 
 const hasEnded = computed(() => {
   const event = detail.value
+  if (event?.match) return event.match.state === 'post'
   return event?.always_live === 0 && event.ends_at > 0 && nowSeconds.value >= event.ends_at
 })
 const replayFallback = 'Replays usually appear shortly after the final whistle.'
@@ -91,13 +94,14 @@ const pageHeading = computed(() => {
 })
 
 // One tick a minute is all the banner needs from the clock; the player's own beats stay per second.
-const minute = computed(() => Math.floor(nowSeconds.value / 60) * 60)
-const seenDetail = detailClock()
+const detailCapture = computed(() => streamResp.value?.capturedAt ?? streamResp.value?.timestamp ?? listCapture.value)
+const minute = computed(() => matchClockTick(nowSeconds.value, detailCapture.value))
+const isDelayed = computed(() => kickoffDelayed(detail.value?.match?.state, detail.value?.starts_at ?? 0, nowSeconds.value))
 const heroMatchContent = computed(() => {
   const event = detail.value
   if (event?.match) return matchBannerContent(event.match, event.viewers, 'viewers', isStale.value,
-    kickoffDelayed(event.match.state, event.starts_at, minute.value),
-    { observedAt: seenDetail(event.match.detail, minute.value), now: minute.value })
+    isDelayed.value,
+    { capturedAt: detailCapture.value, now: minute.value })
 })
 
 type SupplementState =
@@ -1057,6 +1061,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
             :key="stream.id"
             :stream="stream"
             :now="nowSeconds"
+            :captured-at="listCapture"
             :stale="isStale"
           />
         </div>

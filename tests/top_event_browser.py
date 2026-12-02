@@ -86,9 +86,11 @@ def fixtures(output, variant):
     if variant.startswith('upcoming'):
         top.update(starts_at=now+60, match=dict(match, state='pre', detail='Scheduled',
                    away=dict(match['away'], score=None), home=dict(match['home'], score=None)))
-        popular['starts_at'] = now+120
+        popular.update(starts_at=now+120, match=top['match'])
     fillers = [dict(popular, uri_name=f'basketball/filler-{i}', id=9000+i, starts_at=now+3600)
                for i in range(18)]
+    for filler in fillers:
+        filler.pop('match', None)
     return dict(listing, timestamp=now - 1800 if variant == 'stale' else now, streams=[
         dict(listing['streams'][0], always_live=0, streams=[popular, top, *fillers])
     ]), top
@@ -270,7 +272,7 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
             for updated, visible_text in (
                 (event, '62'),
                 (updated_viewers, '63'),
-                (dict(updated_viewers, match=dict(event['match'], state='post', detail='Final')), 'Final'),
+                (dict(updated_viewers, match=dict(event['match'], detail='Halftime')), 'Halftime'),
             ):
                 listing = dict(original_listing, streams=[dict(category, streams=[
                     updated if stream['uri_name'] == EVENT else stream for stream in category['streams']
@@ -479,6 +481,39 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
               f"{before['width']:.2f} × {before['height']:.2f} player, CLS 0", flush=True)
 
 
+def check_match_states(browser, origin, listing, live, width):
+    # The high-viewed, playable fixtures are still inside their scheduled windows.
+    # Only the low-viewed match that already ran past its window is live.
+    category = listing['streams'][0]
+    now = listing['timestamp']
+    final = dict(live, id=8100, uri_name='basketball/final', viewers='1000',
+                 match=dict(live['match'], state='post', detail='FT'))
+    delayed = dict(live, id=8101, uri_name='basketball/delayed', viewers='1000', starts_at=now-1200,
+                   match=dict(live['match'], state='pre', detail='Scheduled'))
+    overrun = dict(live, ends_at=now-60, starts_at=now-7200)
+    other = dict(overrun, id=8102, uri_name='basketball/second-live', viewers='1')
+    category['streams'] = [final, delayed, overrun, other]
+    with browser.new_context(viewport={'width': width, 'height': 900}) as context:
+        context.route('https://zlive.st/**', lambda route: route.fulfill(body=PROVIDER_DOC, content_type='text/html'))
+        page = context.new_page()
+        for path in ('/', '/?filter=live'):
+            assert page.goto(origin + path, wait_until='domcontentloaded').ok
+            hero = page.get_by_role('region', name='Featured event')
+            expect(hero.get_by_role('link')).to_have_attribute('href', f'/live/{EVENT}')
+            rail = page.get_by_role('heading', name='Live now').locator('xpath=../..')
+            expect(rail.get_by_role('link')).to_have_attribute('href', '/live/basketball/second-live')
+            if path.endswith('=live'):
+                expect(page.locator('a.event-card[href="/live/basketball/final"]')).to_have_count(0)
+                expect(page.locator('a.event-card[href="/live/basketball/delayed"]')).to_have_count(0)
+
+        category['streams'] = [final]
+        assert page.goto(origin, wait_until='domcontentloaded').ok
+        page.wait_for_selector('html[data-hydrated]')
+        expect(hero.get_by_role('link')).to_have_attribute('href', '/live/basketball/final')
+        expect(hero.locator('.hero-player')).to_have_count(0)
+    category['streams'] = [final, delayed, overrun, other]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -492,6 +527,12 @@ def main():
                         'no-embed-matched', 'no-embed-unmatched', 'zlive-http', 'zlive-443', 'stale')
             if args.below_fold_only:
                 variants = ('zlive', 'save-data', 'stale')
+            if not args.below_fold_only:
+                for width in (390, 1280):
+                    listing, event = fixtures(output, 'zlive')
+                    with provider(listing) as feed, worker(Path(temp), f'match-state-{width}', output, '', False,
+                            variables=lambda _: {'NUXT_PUBLIC_FEED_BASE': feed}) as origin:
+                        check_match_states(browser, origin, listing, event, width)
             for variant in variants:
                 listing, event = fixtures(output, variant)
                 creative = {'home-banner': {'image': '/banners/house.jpg', 'alt': 'House banner',
