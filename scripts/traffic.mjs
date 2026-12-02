@@ -25,19 +25,22 @@ function token() {
   return match[1]
 }
 
-// Analytics Engine has no regex matcher. Check each stored character after the category prefix.
-// The path shape below allows a slash only at the end.
+// Project the character set once to keep the position checks under the SQL request limit.
+// Analytics Engine returns position 1 for an empty needle, so offsets past the end pass.
+// The path shape and the double-slash exclusion allow a slash only at the end.
 const categoryPrefixLength = categoryPage.length + 1
-const validCategoryCharacters = Array.from({ length: trafficTargetLimit - categoryPrefixLength }, (_, index) => {
+const allowedCategoryCharacters = `${categorySlugCharacters}/`
+const trafficRows = `(SELECT *, lower(blob2) AS target_path, '${allowedCategoryCharacters}' AS chars FROM ${DATASET})`
+const validCategoryLength = `length(blob2) <= ${categoryPrefixLength + trafficTargetLimit} + if(endsWith(blob2, '/'), 1, 0)`
+const validCategoryCharacters = Array.from({ length: trafficTargetLimit + 1 }, (_, index) => {
   const offset = categoryPrefixLength + index + 1
-  const character = `substring(lower(blob2), ${offset}, 1)`
-  return `(${character} = '' OR position(${character} IN '${categorySlugCharacters}/') > 0)`
+  return `position(substring(target_path,${offset},1) IN chars)>0`
 }).join(' AND ')
 const paths = exactPages.flatMap(path => path === '/' ? [path] : [path, path + '/'])
 const pageShape = [
   `lower(blob2) IN (${paths.map(path => `'${path}'`).join(', ')})`,
   ...singleSegmentPages.map(path => {
-    const validSlug = path === categoryPage ? ` AND ${validCategoryCharacters}` : ''
+    const validSlug = path === categoryPage ? ` AND ${validCategoryLength} AND ${validCategoryCharacters}` : ''
     return `(blob2 ILIKE '${path}/_%' AND blob2 NOT ILIKE '${path}/_%/_%'${validSlug})`
   }),
   ...nestedPages.map(path => `blob2 ILIKE '${path}/_%'`),
@@ -52,7 +55,7 @@ async function query(sql) {
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/analytics_engine/sql`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token()}` },
-    body: `${sql.replaceAll('{dataset}', DATASET)} FORMAT JSON`,
+    body: `${sql.replaceAll('{dataset}', trafficRows)} FORMAT JSON`,
   })
   if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
   return (await response.json()).data
