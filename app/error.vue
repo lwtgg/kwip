@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { canonicalPath } from '~~/shared/utils/canonical-path'
+
 const error = useError()
 const route = useRoute()
 const { canonicalHost } = useRuntimeConfig().public
 const isNotFound = computed(() => error.value?.statusCode === 404)
 const title = computed(() => isNotFound.value ? 'Page not found' : 'Something went wrong')
 
-useSeoMeta({ title, robots: 'noindex' })
+const canonicalUrl = computed(() => `https://${canonicalHost}${canonicalPath(route.path)}`)
+useSeoMeta({ title, robots: 'noindex', ogUrl: canonicalUrl })
 
 // Rule 13 still applies: the canonical host, even on a dead URL.
-useHead({ link: [{ rel: 'canonical', href: `https://${canonicalHost}${route.path}` }] })
+useHead({ link: [{ rel: 'canonical', href: canonicalUrl }] })
 
 function retry() {
   return clearError({ redirect: '/' })

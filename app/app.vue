@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { canonicalPath } from '~~/shared/utils/canonical-path'
+
 const { siteName, canonicalHost } = useRuntimeConfig().public
 const dbg = (() => { const w = window as unknown as { d?: string[] }; w.d ??= []; w.d.push('setup'); return w })
 const route = useRoute()
-const canonicalUrl = computed(() => `https://${canonicalHost}${route.path}`)
+const canonicalUrl = computed(() => `https://${canonicalHost}${canonicalPath(route.path)}`)
 
 // Rule 13: canonical + og:url always point at the canonical host.
 useHead({

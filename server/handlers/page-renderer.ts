@@ -1,7 +1,8 @@
 // @ts-expect-error The original Nuxt renderer is aliased by the Nitro config hook.
 import render from '#kwip-nuxt-renderer'
 import { finishEdgeLookup, lookupEdgePage } from '../utils/edge-cache-handler'
-import { canonicalOrigin } from '../utils/canonical'
+import { canonicalPath } from '../../shared/utils/canonical-path'
+import { canonicalOrigin, ingressURL } from '../utils/canonical'
 import { FEED_DEADLINES_MS, fetchFeedSnapshot, getFeedAssets, getResolvedFeedGeneration, type FeedEndpoint } from '../utils/feed'
 import { validFeedPath } from '../utils/feed-path'
 import { getPageRequest, isNuxtPayload, logPageBoundary, startPageRequest } from '../utils/page-request'
@@ -21,11 +22,20 @@ function fallbackDocument(canonical: string, title: string, detail: string) {
 }
 
 export default defineEventHandler(async event => {
-  const url = getRequestURL(event, { xForwardedHost: true, xForwardedProto: true })
+  const url = ingressURL(event)
+  if (/^\/api(?:\/|$)/i.test(url.pathname)) {
+    return Response.json({ success: false, error: 'Not found' }, {
+      status: 404,
+      headers: { 'cache-control': 'no-store' },
+    })
+  }
+  if (!getResponseHeader(event, 'cache-control')) {
+    setResponseHeader(event, 'cache-control', 'public, max-age=30, stale-while-revalidate=300')
+  }
   if (url.pathname === '/__nuxt_error' || isNuxtPayload(url.pathname)) return render(event)
 
   const request = getPageRequest(event) ?? startPageRequest(event, url.pathname)
-  const canonical = canonicalOrigin(event) + request.path
+  const canonical = canonicalOrigin(event) + canonicalPath(request.path)
   let seedPath: string | undefined
   let cacheHit: Response | undefined
   try {

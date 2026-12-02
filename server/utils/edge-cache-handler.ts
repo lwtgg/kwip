@@ -15,7 +15,7 @@ export function edgePageCandidate(event: H3Event, url: URL) {
   const cache = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default
   const request: Request | undefined = event.context.cloudflare?.request
   // Wrangler can emulate caches.default. Only use the edge cache for Cloudflare ingress.
-  if (!cache || request?.method !== 'GET' || !request.headers.has('cf-ray') || !event.context.waitUntil) return
+  if (!cache || (!request || (request.method !== 'GET' && request.method !== 'HEAD')) || !request.headers.has('cf-ray') || !event.context.waitUntil) return
   const ingressUrl = new URL(request.url)
   if (!feedPage.test(ingressUrl.pathname)) return
 
@@ -64,7 +64,7 @@ export async function lookupEdgePage(event: H3Event, candidate: ReturnType<typeo
     if (cached && isFresh(cached) && !page?.renderFinished) {
       // The total deadline can reject this result even before either timer callback runs.
       if (page && endpoint === 'page') page.cachedFallback = cached
-      return edgeHit(cached)
+      return edgeHit(event, cached)
     }
     if (cached?.body) event.waitUntil(cached.body.cancel().catch(() => {}))
   } catch {
@@ -79,8 +79,10 @@ export async function lookupEdgePage(event: H3Event, candidate: ReturnType<typeo
   logPageBoundary(event, 'edge_cache_after_miss')
 }
 
-function edgeHit(cached: Response) {
-  const response = new Response(cached.body, cached)
+function edgeHit(event: H3Event, cached: Response) {
+  const head = event.method === 'HEAD'
+  if (head && cached.body) event.waitUntil(cached.body.cancel().catch(() => {}))
+  const response = new Response(head ? null : cached.body, cached)
   response.headers.delete(expiryHeader)
   response.headers.set('x-kwip-cache', 'hit')
   response.headers.set('cache-control', 'no-store')
@@ -95,7 +97,7 @@ export function finishEdgeLookup(event: H3Event, allowFallback: boolean) {
   delete page.cachedFallback
   if (!cached) return
   const expires = cached.headers.get(expiryHeader)
-  if (allowFallback && (!expires || Number(expires) > Date.now() / 1000)) return edgeHit(cached)
+  if (allowFallback && (!expires || Number(expires) > Date.now() / 1000)) return edgeHit(event, cached)
   if (cached.body) event.waitUntil(cached.body.cancel().catch(() => {}))
 }
 

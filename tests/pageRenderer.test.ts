@@ -17,7 +17,8 @@ const loader = registerHooks({
       return { url: 'data:text/javascript,export default event => event.context.testRender(event)', shortCircuit: true }
     }
     if (specifier.startsWith('.') && !/\.[cm]?[jt]s$/.test(specifier) &&
-      context.parentURL?.startsWith(new URL('../server/', import.meta.url).href)) {
+      (context.parentURL?.startsWith(new URL('../server/', import.meta.url).href) ||
+        context.parentURL?.startsWith(new URL('../shared/', import.meta.url).href))) {
       return next(specifier + '.ts', context)
     }
     return next(specifier, context)
@@ -99,13 +100,16 @@ function setup(
   context.after(() => { delete (globalThis as { caches?: unknown }).caches })
   const assets = context.mock.fn(async () => Response.json({ success: true, data: seed }))
   const generation = (event: H3Event) => getFeedGeneration(event, config.feedSnapshotBinding, config.public, new URL('https://kwip.fyi' + event.path))
-  async function run(path: string, render: (event: H3Event) => unknown) {
+  async function run(path: string, render: (event: H3Event) => unknown, {
+    method = 'GET', host = 'kwip.fyi', forwardedHost,
+  }: { method?: string; host?: string; forwardedHost?: string } = {}) {
     const req = new IncomingMessage(new Socket())
-    req.method = 'GET'
+    req.method = method
     req.url = path
-    req.headers = { host: 'kwip.fyi', 'x-forwarded-proto': 'https', 'cf-ray': 'test' }
+    req.headers = { host, 'x-forwarded-proto': 'https', 'cf-ray': 'test' }
+    if (forwardedHost) req.headers['x-forwarded-host'] = forwardedHost
     const event = h3.createEvent(req, new ServerResponse(req))
-    const request = new Request('https://kwip.fyi' + path, { headers: { 'cf-ray': 'test' } })
+    const request = new Request('https://' + host + path, { method, headers: { 'cf-ray': 'test' } })
     const env = {
       ASSETS: { fetch: assets },
       FEED_SNAPSHOTS: {
@@ -125,7 +129,8 @@ function setup(
       h3.setResponseHeader(renderEvent, 'content-type', 'text/html')
       return render(renderEvent)
     }
-    const body = await middleware(event) ?? await renderer(event)
+    const early = await middleware(event)
+    const body = early ?? (event.handled ? undefined : await renderer(event))
     await hooks.beforeResponse!(event, { body })
     return { event, body }
   }
@@ -267,4 +272,64 @@ test('a fresh cache hit wins after eight seconds while both timeout callbacks ar
     return log.event === 'page_render_timeout' && log.fallback === 'cache' && log.elapsedMs === 8_100
   }))
   assert.equal(put.mock.callCount(), 0)
+})
+
+test('canonical variants redirect before SSR and preserve the raw query', async context => {
+  const { run } = setup(context)
+  for (const [path, canonical] of [
+    ['/LIVE//Some%2fEvent//', '/live/Some/Event'],
+    ['/live/x//', '/live/x'],
+    ['/vods/x//', '/vods/x'],
+    ['/live//x', '/live/x'],
+    ['/VODS/Replay', '/vods/Replay'],
+    ['/ABOUT/', '/about'],
+    ['/sitemap.xml/', '/sitemap.xml'],
+  ]) {
+    const query = '?a=%2f&a=//&b=%zz&spaces=%20+'
+    const { event } = await run(path + query, () => assert.fail('redirect reached SSR'))
+    assert.equal(h3.getResponseStatus(event), 301)
+    assert.equal(h3.getResponseHeader(event, 'location'), 'https://kwip.fyi' + canonical + query)
+  }
+  const { body } = await run('/', () => 'root')
+  assert.equal(body, 'root')
+})
+
+test('mirror redirects and canonical cache hits ignore X-Forwarded-Host', async context => {
+  const { run, generation } = setup(context)
+  const mirror = await run('/LIVE/SomeEvent/', () => assert.fail('mirror reached SSR'), {
+    host: 'kwip.lol', forwardedHost: 'kwip.fyi',
+  })
+  assert.equal(h3.getResponseHeader(mirror.event, 'location'), 'https://kwip.fyi/live/SomeEvent')
+  await run('/vods', async event => {
+    await generation(event)
+    return 'rendered html'
+  })
+  for (const forwardedHost of ['kwip.lol', 'elsewhere.example']) {
+    const { body } = await run('/vods', () => assert.fail('hit reached SSR'), { forwardedHost })
+    assert.equal(body.headers.get('x-kwip-cache'), 'hit')
+  }
+})
+
+test('page HEAD shares the GET cache entry and returns the same headers without SSR', async context => {
+  const { run, generation, put } = setup(context)
+  await run('/vods', async event => {
+    await generation(event)
+    return 'rendered html'
+  })
+  const get = await run('/vods', () => assert.fail('GET hit reached SSR'))
+  const head = await run('/vods', () => assert.fail('HEAD hit reached SSR'), { method: 'HEAD' })
+  assert.equal(head.body.status, get.body.status)
+  assert.deepEqual([...head.body.headers], [...get.body.headers])
+  assert.equal(head.body.body, null)
+  assert.equal(put.mock.callCount(), 1)
+})
+
+test('unmatched API paths return a JSON 404 before SSR', async context => {
+  const { run } = setup(context)
+  for (const path of ['/api', '/api/', '/api/nope']) {
+    const { body } = await run(path, () => assert.fail('API 404 reached SSR'))
+    assert.equal(body.status, 404)
+    assert.equal(body.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await body.json(), { success: false, error: 'Not found' })
+  }
 })
