@@ -148,8 +148,8 @@ const FEED_CACHE_WINDOW_MS = 60_000
 /** A detail page opened this long before kickoff starts polling for its own match (rule 30). */
 const DETAIL_POLL_MARGIN_SECONDS = 120
 
-/** `true` polls now; `{ resumeAt }` (seconds) wakes once at that instant; `false` stops. */
-type FeedPoll = boolean | { resumeAt: number }
+/** Poll continuously, catch one final update, or start at a scheduled kickoff margin. */
+type FeedPoll = boolean | 'once' | { resumeAt: number }
 
 function useSixtySecondCacheKey(prefix: MaybeRefOrGetter<string>) {
   const nuxtApp = useNuxtApp()
@@ -169,7 +169,7 @@ function useSixtySecondCacheKey(prefix: MaybeRefOrGetter<string>) {
 function useFeedEndpoint<T extends { success: boolean }>(
   keyPrefix: MaybeRefOrGetter<string>,
   resolveEndpoint: () => FeedEndpoint,
-  hasLiveMatch?: (payload: T | undefined) => FeedPoll,
+  pollFeed?: (payload: T | undefined) => FeedPoll,
 ) {
   const nuxtApp = useNuxtApp()
   const config = useRuntimeConfig()
@@ -247,47 +247,59 @@ function useFeedEndpoint<T extends { success: boolean }>(
     })
   }
 
-  if (import.meta.client && hasLiveMatch) {
+  if (import.meta.client && pollFeed) {
     let timer: ReturnType<typeof setInterval> | undefined
     let alarm: ReturnType<typeof setTimeout> | undefined
-    let running = false
+    let lastVisibleRefresh = -Infinity
     const stopPolling = () => {
       clearInterval(timer)
       clearTimeout(alarm)
       timer = undefined
       alarm = undefined
-      running = false
+    }
+    const refreshVisible = () => {
+      if (document.hidden) return
+      void feed.refresh({ dedupe: 'defer' })
     }
     const startPolling = () => {
-      running = true
       timer = setInterval(() => {
-        if (!document.hidden) void feed.refresh({ dedupe: 'defer' })
+        if (document.hidden) return
+        if (armed === 'once') stopPolling()
+        refreshVisible()
       }, FEED_CACHE_WINDOW_MS)
     }
     const onVisible = () => {
-      // Also covers a pre-margin page whose alarm already became an interval: `armed` stays the past
-      // instant, so it alone would miss exactly the case rule 30 is about.
-      if (!document.hidden && (running || armed === true)) void feed.refresh({ dedupe: 'defer' })
+      const now = Date.now()
+      if (document.hidden || now - lastVisibleRefresh < FEED_CACHE_WINDOW_MS) return
+      lastVisibleRefresh = now
+      refreshVisible()
     }
     // The predicate builds a fresh object per evaluation, so the watch fires on every payload even
     // when the decision is unchanged. Remember the armed decision and leave the armed timer alone.
-    let armed: boolean | number | undefined
-    const decision = (poll: FeedPoll | undefined) => poll === true ? true : poll ? poll.resumeAt : undefined
+    let armed: true | 'once' | number | undefined
+    const decision = (poll: FeedPoll | undefined) => typeof poll === 'object' ? poll.resumeAt : poll || undefined
     const schedule = (poll: FeedPoll | undefined) => {
       const next = decision(poll)
       if (next === armed) return
       armed = next
       stopPolling()
       if (!poll) return
-      if (poll === true) return startPolling()
+      if (poll === true || poll === 'once') return startPolling()
       alarm = setTimeout(() => {
         alarm = undefined
-        void feed.refresh({ dedupe: 'defer' })
+        refreshVisible()
         startPolling()
       }, Math.min(Math.max(0, poll.resumeAt * 1000 - Date.now()), 2_147_483_647))
     }
     onMounted(() => {
-      watch(() => hasLiveMatch(feed.data.value as T | undefined), schedule, { immediate: true })
+      watch([() => toValue(keyPrefix), () => pollFeed(feed.data.value as T | undefined)], ([key, poll], [previousKey]) => {
+        if (key !== previousKey) {
+          armed = undefined
+          lastVisibleRefresh = -Infinity
+          stopPolling()
+        }
+        schedule(poll)
+      }, { immediate: true })
       // A hidden tab skips its beats; catch up the moment it is looked at again.
       document.addEventListener('visibilitychange', onVisible)
     })
@@ -315,13 +327,11 @@ export function usePing() {
   return useFeedEndpoint<FeedPingResponse>('feed:ping', () => ({ kind: 'ping' }))
 }
 
-export function useStreams(pollLive = true) {
+export function useStreams(poll = true) {
   return useFeedEndpoint<FeedStreamsResponse>(
     'feed:streams',
     () => ({ kind: 'streams' }),
-    pollLive ? payload => !!payload?.streams.some(category =>
-      category.streams.some(stream => stream.match?.state === 'in'),
-    ) : undefined,
+    poll ? () => true : undefined,
   )
 }
 
@@ -348,13 +358,14 @@ type RawStreamDetail = Omit<FeedStreamDetail,
 
 export function useStream(uriName: MaybeRefOrGetter<string>) {
   const list = useStreams()
-  const feed = useFeedEndpoint<{ success: true; data: RawStreamDetail }>(
+  const feed = useFeedEndpoint<{ success: true; data: RawStreamDetail; timestamp?: number }>(
     () => `feed:stream:${toValue(uriName)}`,
     () => ({ kind: 'stream', uriName: toValue(uriName) }),
     (payload): FeedPoll => {
       const item = payload?.data
       if (!item || (item.uri_name ?? item.uri) !== toValue(uriName)) return false
       if (item.match?.state === 'in') return true
+      if (item.match?.state === 'post') return 'once'
       if (item.match?.state !== 'pre') return false
       const start = Number(item.starts_at ?? item.start_timestamp)
       if (!Number.isFinite(start) || start <= 0) return false
