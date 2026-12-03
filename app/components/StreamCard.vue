@@ -202,7 +202,7 @@ if (props.hero) {
         </button>
       </div>
     </div>
-    <div v-if="reservesPlayer" ref="playerBox" class="hero-player aspect-video w-full bg-surface-2">
+    <div v-if="reservesPlayer" ref="playerBox" class="hero-player relative aspect-video w-full bg-surface-2">
       <iframe
         v-if="frameMounted"
         :key="frameKey"
@@ -211,7 +211,7 @@ if (props.hero) {
         :sandbox="zlive ? playerShieldSandbox : undefined"
         allow="autoplay; fullscreen; picture-in-picture"
         allowfullscreen
-        class="block h-full w-full border-0"
+        class="absolute inset-0 block h-full w-full border-0"
       />
     </div>
   </div>

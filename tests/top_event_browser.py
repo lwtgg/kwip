@@ -1,6 +1,7 @@
 """Run against the default build: python tests/top_event_browser.py .output."""
 import argparse
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -166,9 +167,12 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
 
         context.route('**/*', intercept)
         page = context.new_page()
+        fixture_time = listing['timestamp'] if variant != 'stale' else int(time.time())
+        page.clock.set_fixed_time(datetime.fromtimestamp(fixture_time, timezone.utc))
         errors = []
         collect_render_errors(page, errors)
-        assert page.goto(origin, wait_until='networkidle').ok
+        assert page.goto(origin, wait_until='domcontentloaded').ok
+        page.wait_for_selector('html[data-hydrated]')
         # Exercise the browser's provider path with the same payload as the SSR provider.
         refresh_feed(page)
         assert feed_requests == [feed + '/streams'], feed_requests
@@ -385,7 +389,7 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
         expect(frame).to_have_count(0)
         assert box.bounding_box()['height'] == before['height']
         page.evaluate('window.scrollTo(0, 0)')
-        page.wait_for_function('document.querySelector(".hero-player").getBoundingClientRect().top < innerHeight')
+        page.wait_for_function('scrollY === 0')
         expect(frame).to_have_attribute('src', expected, timeout=8000)
         if box.bounding_box() != before:
             print('player moved', box.bounding_box()['y'] - before['y'], width, variant, root_text)
@@ -468,14 +472,11 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
             assert player_requests == [upgraded_muted], player_requests
             expect(button).to_have_accessible_name('Sound on')
         link.click()
-        page.wait_for_url(re.compile(f'/live/{EVENT}$'))
+        page.wait_for_url(re.compile(f'/live/{EVENT}$'), wait_until='domcontentloaded')
         assert not ad_requests
         if variant == 'zlive' and not root_text:
             assert page.goto(origin + '/?natural=1', wait_until='domcontentloaded').ok
             expect(frame).to_have_attribute('src', expected)
-        if https_page:
-            # Let the test's HTTP-backed HTTPS routes finish before closing the context.
-            page.wait_for_load_state('networkidle')
         assert not errors, errors
         print(f"{width}px {variant} at {200 if root_text else 100}%: {plate_before['width']:.2f} × {plate_before['height']:.2f} plate, "
               f"{before['width']:.2f} × {before['height']:.2f} player, CLS 0", flush=True)
@@ -510,7 +511,20 @@ def check_match_states(browser, origin, listing, live, width):
         assert page.goto(origin, wait_until='domcontentloaded').ok
         page.wait_for_selector('html[data-hydrated]')
         expect(hero.get_by_role('link')).to_have_attribute('href', '/live/basketball/final')
-        expect(hero.locator('.hero-player')).to_have_count(0)
+        box = hero.locator('.hero-player')
+        expect(box.locator('iframe')).to_have_attribute('src', ZLIVE + '&muted=1&autoplay=0')
+        bounds = box.bounding_box()
+        assert abs(bounds['height'] - bounds['width'] * 9 / 16) < .02
+
+        # Keep the same fixture on the page while its feed state goes live, then final again.
+        category['streams'] = [dict(final, match=live['match'])]
+        refresh_feed(page)
+        expect(box.locator('iframe')).to_have_attribute('src', ZLIVE + '&muted=1')
+        category['streams'] = [final]
+        refresh_feed(page)
+        expect(hero.get_by_role('link')).to_have_accessible_name(re.compile(r'\bFinal\b'))
+        expect(box.locator('iframe')).to_have_attribute('src', ZLIVE + '&muted=1&autoplay=0')
+        assert box.bounding_box() == bounds
     category['streams'] = [final, delayed, overrun, other]
 
 

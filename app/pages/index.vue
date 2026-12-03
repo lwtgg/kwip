@@ -75,7 +75,7 @@ const liveNowStreams = computed(() =>
 // SPEC: "24/7" rail — always_live === 1
 const alwaysLiveStreams = computed(() =>
   allStreams.value
-    .filter((s) => s.always_live === 1 && (!s.match || s.match.state === 'in'))
+    .filter((s) => s.always_live === 1)
     .sort((a, b) => viewerCount(b) - viewerCount(a)),
 )
 
@@ -89,10 +89,7 @@ const upcomingStreams = computed(() =>
 const heroEntry = computed(() => selectTopEvent(
   liveNowStreams.value, alwaysLiveStreams.value, upcomingStreams.value, allStreams.value, activeFilter.value,
 ))
-const heroEmbed = computed(() => {
-  const entry = heroEntry.value
-  if (entry && entry.mode !== 'archive') return resolveHeroEmbed(entry.stream)
-})
+const heroEmbed = computed(() => heroEntry.value && resolveHeroEmbed(heroEntry.value.stream))
 const heroLive = computed(() => heroEntry.value?.mode === 'live')
 
 const hasVisibleStreams = computed(() =>
