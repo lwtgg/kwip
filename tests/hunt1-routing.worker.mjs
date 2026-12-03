@@ -1,4 +1,4 @@
-// Run after pnpm build: node --test tests/hunt1-routing.worker.mjs
+// Run pnpm test:worker after pnpm build.
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
