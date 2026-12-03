@@ -63,6 +63,7 @@ export default defineNuxtConfig({
         '/_nuxt/builds/latest.json': { headers: { 'cache-control': 'public, max-age=1' } },
       } : {}),
       '/sitemap.xml': { headers: { 'cache-control': 'public, max-age=30, stale-while-revalidate=300' } },
+      '/robots.txt': { headers: { 'cache-control': 'public, max-age=30, stale-while-revalidate=300' } },
       '/api/**': { headers: { 'cache-control': 'no-store' } },
       '/go/**': { headers: { 'cache-control': 'no-store' } },
     },

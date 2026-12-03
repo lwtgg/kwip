@@ -159,6 +159,13 @@ test('D8 error pages emit absolute Open Graph and canonical URLs', async () => {
   assert.match(html, /property="og:url" content="https:\/\/kwip\.fyi\/nonexistent-page"/)
 })
 
+test('robots.txt advertises its cache lifetime', async () => {
+  const response = await request('/robots.txt')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=30, stale-while-revalidate=300')
+  await response.body?.cancel()
+})
+
 test('D9 sitemap variants converge and cache hits set and clear the internal cookie', async () => {
   const redirect = await request('/sitemap.xml/?internal=1')
   assert.equal(redirect.status, 301)
