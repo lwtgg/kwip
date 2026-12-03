@@ -31,7 +31,7 @@ function token() {
 const categoryPrefixLength = categoryPage.length + 1
 const allowedCategoryCharacters = `${categorySlugCharacters}/`
 const trafficRows = `(SELECT *, lower(blob2) AS target_path, '${allowedCategoryCharacters}' AS chars FROM ${DATASET})`
-const validCategoryLength = `length(blob2) <= ${categoryPrefixLength + trafficTargetLimit} + if(endsWith(blob2, '/'), 1, 0)`
+// The Worker already truncates the stored target to trafficTargetLimit.
 const validCategoryCharacters = Array.from({ length: trafficTargetLimit + 1 }, (_, index) => {
   const offset = categoryPrefixLength + index + 1
   return `position(substring(target_path,${offset},1) IN chars)>0`
@@ -40,7 +40,7 @@ const paths = exactPages.flatMap(path => path === '/' ? [path] : [path, path + '
 const pageShape = [
   `lower(blob2) IN (${paths.map(path => `'${path}'`).join(', ')})`,
   ...singleSegmentPages.map(path => {
-    const validSlug = path === categoryPage ? ` AND ${validCategoryLength} AND ${validCategoryCharacters}` : ''
+    const validSlug = path === categoryPage ? ` AND ${validCategoryCharacters}` : ''
     return `(blob2 ILIKE '${path}/_%' AND blob2 NOT ILIKE '${path}/_%/_%'${validSlug})`
   }),
   ...nestedPages.map(path => `blob2 ILIKE '${path}/_%'`),
