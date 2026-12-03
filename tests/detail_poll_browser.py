@@ -276,14 +276,20 @@ def check_stale_refresh(browser, origin, fixtures):
         calls = []
         page.route(f'{origin}{LIST}', lambda route: calls.append(route))
 
-        refresh.click()
-        expect(refresh).to_be_disabled()
+        refresh.focus()
+        page.keyboard.press('Enter')
+        expect(refresh).to_be_focused()
+        expect(refresh).to_have_attribute('aria-disabled', 'true')
         expect(refresh).to_have_attribute('aria-busy', 'true')
         expect(refresh).to_have_text('Checking…')
+        assert len(calls) == 1, len(calls)
+        page.keyboard.press('Enter')
+        expect(refresh).to_be_focused()
         assert len(calls) == 1, len(calls)
         calls.pop().fulfill(json=dict(stale, fromCache=True, fromSnapshot=True))
         expect(notice).to_contain_text('Checked just now — no newer listing')
         expect(refresh).to_be_enabled()
+        expect(refresh).to_be_focused()
         expect(refresh).to_have_attribute('aria-busy', 'false')
 
         refresh.click()

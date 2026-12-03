@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { getCookie, getRequestHeader, getRequestURL, getResponseHeader, getResponseStatus } from 'h3'
-import { categoryPage, exactPages, excludedExtensions, nestedPages, singleSegmentPages } from '../../shared/utils/traffic-paths.mjs'
+import { categoryPage, categorySlugCharacters, exactPages, excludedExtensions, nestedPages, singleSegmentPages, trafficTargetLimit } from '../../shared/utils/traffic-paths.mjs'
 
 // Only the two fields this file touches; the real binding has more.
 type TrafficTracker = {
@@ -15,6 +15,7 @@ const pagePath = Symbol('trafficPage')
 type PageVisit = { path: string; internal: boolean }
 type TrafficContext = H3Event['context'] & { [pagePath]?: PageVisit }
 const skipSuffix = new RegExp(`[.](?:${excludedExtensions.join('|')})$`, 'i')
+const categorySlug = new RegExp(`^[${categorySlugCharacters}]+$`, 'i')
 
 export function isInternalVisit(event: H3Event) {
   const url = getRequestURL(event)
@@ -29,7 +30,9 @@ export function shouldCount(path: string, accept: string) {
   if (skipSuffix.test(normalized)) return false
   const parts = normalized.split('/')
   const prefix = '/' + parts[1]
-  if (prefix === categoryPage && normalized.includes('.')) return false
+  if (prefix === categoryPage) {
+    return parts.length === 3 && categorySlug.test(path.split('/')[2] ?? '')
+  }
   return exactPages.includes(normalized) ||
     (parts.length === 3 && singleSegmentPages.includes(prefix)) ||
     (parts.length >= 3 && nestedPages.includes(prefix))
@@ -78,7 +81,7 @@ export function recordTraffic(event: H3Event, kind: 'page' | 'click', target: st
       indexes: [`${kind}:${target}`.slice(0, 96)],
       blobs: [
         kind,
-        target.slice(0, 120),
+        target.slice(0, trafficTargetLimit),
         result,
         (internal ?? isInternalVisit(event)) ? 'internal' : 'public',
         getRequestHeader(event, 'cf-ipcountry') ?? '',

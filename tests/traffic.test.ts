@@ -18,9 +18,12 @@ test('page loads count, subresources and machine paths do not', () => {
   assert.equal(shouldCount('/c/football', '*/*'), false)
 })
 
-test('category traffic permits real slugs with an optional trailing slash and rejects dotted paths', () => {
+test('category traffic permits real slugs with an optional trailing slash and rejects non-slug characters', () => {
   assert.equal(shouldCount('/c/basketball', html), true)
-  assert.equal(shouldCount('/c/Basketball/', html), true)
+  assert.equal(shouldCount('/c/formula-1/', html), true)
+  assert.equal(shouldCount('/c/Basketball', html), true)
+  assert.equal(shouldCount('/c/%2eenv', html), false)
+  assert.equal(shouldCount('/c/ice_hockey', html), false)
   assert.equal(shouldCount('/c/.env', html), false)
   assert.equal(shouldCount('/c/wp-login.php', html), false)
   assert.equal(shouldCount('/c/wp-login.php/', html), false)

@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { categoryPage, exactPages, excludedExtensions, nestedPages, singleSegmentPages } from '../shared/utils/traffic-paths.mjs'
+import { categoryPage, categorySlugCharacters, exactPages, excludedExtensions, nestedPages, singleSegmentPages, trafficTargetLimit } from '../shared/utils/traffic-paths.mjs'
 
 const ACCOUNT = '4d5fc2cd7d7993bab1bb9e63cd1b1ce8'
 const DATASET = 'kwip_traffic'
@@ -25,13 +25,23 @@ function token() {
   return match[1]
 }
 
-// Analytics Engine supports LIKE but has no regex match function.
+// Project the character set once to keep the position checks under the SQL request limit.
+// Analytics Engine returns position 1 for an empty needle, so offsets past the end pass.
+// The path shape and the double-slash exclusion allow a slash only at the end.
+const categoryPrefixLength = categoryPage.length + 1
+const allowedCategoryCharacters = `${categorySlugCharacters}/`
+const trafficRows = `(SELECT *, lower(blob2) AS target_path, '${allowedCategoryCharacters}' AS chars FROM ${DATASET})`
+const validCategoryLength = `length(blob2) <= ${categoryPrefixLength + trafficTargetLimit} + if(endsWith(blob2, '/'), 1, 0)`
+const validCategoryCharacters = Array.from({ length: trafficTargetLimit + 1 }, (_, index) => {
+  const offset = categoryPrefixLength + index + 1
+  return `position(substring(target_path,${offset},1) IN chars)>0`
+}).join(' AND ')
 const paths = exactPages.flatMap(path => path === '/' ? [path] : [path, path + '/'])
 const pageShape = [
   `lower(blob2) IN (${paths.map(path => `'${path}'`).join(', ')})`,
   ...singleSegmentPages.map(path => {
-    const noDot = path === categoryPage ? " AND blob2 NOT LIKE '%.%'" : ''
-    return `(blob2 ILIKE '${path}/_%' AND blob2 NOT ILIKE '${path}/_%/_%'${noDot})`
+    const validSlug = path === categoryPage ? ` AND ${validCategoryLength} AND ${validCategoryCharacters}` : ''
+    return `(blob2 ILIKE '${path}/_%' AND blob2 NOT ILIKE '${path}/_%/_%'${validSlug})`
   }),
   ...nestedPages.map(path => `blob2 ILIKE '${path}/_%'`),
 ].join(' OR ')
@@ -45,7 +55,7 @@ async function query(sql) {
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/analytics_engine/sql`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token()}` },
-    body: `${sql.replaceAll('{dataset}', DATASET)} FORMAT JSON`,
+    body: `${sql.replaceAll('{dataset}', trafficRows)} FORMAT JSON`,
   })
   if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
   return (await response.json()).data

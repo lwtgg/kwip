@@ -13,6 +13,10 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ retry: [] }>()
 const skeletonCount = computed(() => Math.max(1, props.rows))
+
+function requestRetry() {
+  if (!props.retrying) emit('retry')
+}
 </script>
 
 <template>
@@ -48,9 +52,9 @@ const skeletonCount = computed(() => Math.max(1, props.rows))
     <button
       type="button"
       :aria-busy="retrying"
-      :disabled="retrying"
+      :aria-disabled="retrying"
       class="min-h-target rounded-control px-2 font-medium text-fg underline hover:decoration-muted"
-      @click="emit('retry')"
+      @click="requestRetry"
     >
       {{ retrying ? 'Checking…' : 'Refresh' }}
     </button>
