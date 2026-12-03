@@ -3,12 +3,18 @@ import { test } from 'node:test'
 import { edgeCacheKey, edgeCacheMaxAge, isEdgeCacheable } from '../server/utils/edge-cache.ts'
 
 test('normalizes render parameters and drops tracking parameters', () => {
-  const key = (query: string) => edgeCacheKey(new URL('https://kwip.fyi/c/soccer' + query), 'commit', 'build-a').url
-  assert.equal(key('?utm_source=x&source=2&filter=live&filter=upcoming'), key('?filter=live&source=2'))
-  assert.deepEqual([...new URL(key('?source=2&filter=live')).searchParams.keys()], ['generation', 'build', 'host', 'filter', 'source'])
-  assert.equal(key('?utm_source=x'), key(''))
-  assert.equal(key('?source=1&source=2'), key('?source='))
-  assert.notEqual(key('?source=1'), key('?source=2'))
+  const key = (path: string) => edgeCacheKey(new URL('https://kwip.fyi' + path), 'commit', 'build-a').url
+  const category = (query: string) => key('/c/soccer' + query)
+  const live = (query: string) => key('/live/soccer/game' + query)
+  assert.equal(category('?utm_source=x&filter=live&filter=upcoming'), category('?filter=live'))
+  assert.equal(category('?utm_source=x&filter=invalid&source=2'), category(''))
+  assert.notEqual(category('?filter=live'), category(''))
+  assert.equal(live('?source=1&source=2'), live('?source='))
+  assert.notEqual(live('?source=1'), live('?source=2'))
+  for (const path of ['/live/soccer/game', '/vods/game', '/sitemap.xml']) {
+    assert.equal(key(path + '?filter=random'), key(path), path)
+  }
+  assert.notEqual(key('/vods?filter=soccer'), key('/vods'))
 })
 
 test('keys include the request origin, host and generation', () => {

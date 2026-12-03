@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { useStreams, type FeedStreamItem } from '~/composables/useFeed'
+import { slugifyCategory } from '~/utils/supplementMatch'
 
 type FilterMode = 'all' | 'live' | 'upcoming'
 
 const route = useRoute()
 const { siteName } = useRuntimeConfig().public
-const { data, status, error, refresh } = useStreams()
+const feed = useStreams()
+const { data, status, error, refresh } = feed
 
 const freshAt = ref<number | null>(null)
 const receivedAt = ref<number | null>(null)
@@ -29,15 +31,7 @@ function handleRefresh() {
   return retry(refresh, () => [data.value])
 }
 
-function slugifyCategory(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
-
-const categorySlug = computed(() => slugifyCategory(String(route.params.category || '')))
+const categorySlug = computed(() => String(route.params.category || ''))
 
 const activeFilter = computed<FilterMode>(() => {
   const raw = Array.isArray(route.query.filter) ? route.query.filter[0] : route.query.filter
@@ -103,6 +97,10 @@ useSeoMeta({
   ogImageAlt: () => `${categoryTitle.value} Events`,
   ogDescription: seoDescription,
 })
+await feed
+if (data.value && !matchedCategory.value) {
+  throw createError({ statusCode: 404, fatal: true })
+}
 </script>
 
 <template>
@@ -163,11 +161,9 @@ useSeoMeta({
         variant="empty"
         show-current-events
         :message="
-          !matchedCategory
-            ? `No events found for category &quot;${categoryTitle}&quot;.`
-            : activeFilter === 'all'
-              ? `No ${categoryTitle} events are listed right now.`
-              : `No ${activeFilter} ${categoryTitle} events right now.`
+          activeFilter === 'all'
+            ? `No ${categoryTitle} events are listed right now.`
+            : `No ${activeFilter} ${categoryTitle} events right now.`
         "
       />
 

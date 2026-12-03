@@ -1,10 +1,14 @@
 export function renderSearch(url: URL): URLSearchParams {
   const query = new URLSearchParams()
   const filter = url.searchParams.get('filter')
-  if (filter !== null) query.set('filter', filter)
-  const sources = url.searchParams.getAll('source')
-  // Live detail treats repeated source values as an unselected source.
-  if (sources.length) query.set('source', sources.length === 1 ? sources[0]! : '')
+  if (url.pathname === '/vods' && filter) query.set('filter', filter)
+  if ((url.pathname === '/' || url.pathname.startsWith('/c/')) &&
+    (filter === 'live' || filter === 'upcoming')) query.set('filter', filter)
+  if (url.pathname.startsWith('/live/')) {
+    const sources = url.searchParams.getAll('source')
+    // Live detail treats repeated source values as an unselected source.
+    if (sources.length) query.set('source', sources.length === 1 ? sources[0]! : '')
+  }
   return query
 }
 

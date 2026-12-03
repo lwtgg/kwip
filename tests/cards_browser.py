@@ -47,7 +47,10 @@ def fixtures(assets, stale=False):
                    viewers=str(100-i), **{}) for i, (label, _) in enumerate(cases)]
     for event, (_, changes) in zip(events, cases):
         event.update(changes)
-    listing.update(timestamp=now-7200 if stale else now + FRESH_TIMESTAMP_OFFSET, streams=[dict(listing['streams'][0], streams=events)])
+    listing.update(timestamp=now-7200 if stale else now + FRESH_TIMESTAMP_OFFSET, streams=[
+        dict(listing['streams'][0], streams=events),
+        dict(next(category for category in listing['streams'] if category['category'] == 'Football'), streams=[]),
+    ])
     (assets / 'fixtures/streams.json').write_text(json.dumps(listing))
     return cases
 

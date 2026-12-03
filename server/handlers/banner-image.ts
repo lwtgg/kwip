@@ -1,6 +1,7 @@
 import { isBannerAssetPath } from '../../shared/utils/banner'
 
 type BannerBucket = {
+  head(key: string): Promise<object | null>
   get(key: string): Promise<{ body: ReadableStream } | null>
 }
 
@@ -20,10 +21,11 @@ export default defineEventHandler(async (event) => {
   if (!bucket || !isBannerAssetPath(path)) return missing()
 
   const file = path.slice('/banners/'.length)
-  const image = await bucket.get(file)
-  if (!image) return missing()
+  const head = event.method === 'HEAD'
+  const image = head ? null : await bucket.get(file)
+  if (!(head ? await bucket.head(file) : image)) return missing()
 
-  return new Response(image.body, {
+  return new Response(image?.body ?? null, {
     headers: {
       'content-type': contentTypes[file.slice(file.lastIndexOf('.') + 1)]!,
       'cache-control': 'public, max-age=300',
