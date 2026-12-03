@@ -65,6 +65,9 @@ test('D1 redirects path variants and emits matching canonical and Open Graph URL
     ['/VODS//Replay//', '/vods/Replay'],
     ['/LIVE/league%2FDay%2fEvent', '/live/league/Day/Event'],
     ['/ABOUT/', '/about'],
+    ['/c/Football', '/c/football'],
+    ['/c/Football/', '/c/football'],
+    ['/C//%2FFootball%2f//', '/c/football'],
     ['/live/Slug//', '/live/Slug'],
     ['/live//Slug', '/live/Slug'],
   ]) {
