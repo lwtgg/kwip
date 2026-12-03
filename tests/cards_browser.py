@@ -1572,14 +1572,13 @@ def check_fixture_ink(pw, origin, assets, fixture, centre_rows):
     if fixture == 'team-name':
         event['name'] = f'{detail} at Arizona Wildcats'
         event['match']['away'].update(name=detail, abbreviation='WOL')
-    asset.write_text(json.dumps(dict(listing, timestamp=now, streams=[dict(group, streams=[event])])))
+    asset.write_text(json.dumps(dict(listing, timestamp=now + FRESH_TIMESTAMP_OFFSET, streams=[dict(group, streams=[event])])))
     results = []
     for engine in ('chromium', 'webkit'):
         browser = getattr(pw, engine).launch()
         dprs = (1, 2, 4, 8) if reference else (2, 4)
         for dpr, width in product(dprs, PIXEL_WIDTHS):
             page = browser.new_page(viewport={'width': width, 'height': 900}, device_scale_factor=dpr)
-            page.clock.set_fixed_time(datetime.fromtimestamp(now + 60, timezone.utc))
             variants = [('listing', '/c/basketball'), ('hero', '/')]
             if reference and width == 320 and dpr == 4:
                 variants.append(('wrapped', '/c/basketball'))
@@ -1590,7 +1589,7 @@ def check_fixture_ink(pw, origin, assets, fixture, centre_rows):
                 card = page.locator('a.event-card:has(.banner-score)').first
                 expect(card.locator('.banner-score')).to_have_text([str(away_score), str(home_score)])
                 expect(card.locator('.banner-status-tier:nth-child(2) .banner-status-line')).to_have_text(detail)
-                page.evaluate('document.fonts.ready')
+                page.wait_for_function('document.fonts.status === "loaded"', timeout=15_000)
                 assert page.evaluate("[...document.fonts].some(face => face.family.includes('Acumin Pro Extra Condensed') && face.status === 'loaded')")
                 if engine == 'chromium':
                     assert_acumin_used(card, len(str(away_score)))
@@ -1682,10 +1681,17 @@ def check_halo_paint(pw, origin, assets):
         context.route(re.compile(r'/icon-(32|48)\.png$'),
                       lambda route: route.fulfill(content_type='image/svg+xml', body=LOGO_SVG))
         page = context.new_page()
-        page.clock.set_fixed_time(datetime.fromtimestamp(now + 60, timezone.utc))
+        page.clock.set_fixed_time(datetime.fromtimestamp(now, timezone.utc))
         assert page.goto(origin + '/', wait_until='networkidle').ok
         card = page.locator('a.event-card:has(.banner-score)').first
-        expect(card.locator('.banner-status-tier:nth-child(2) .banner-status-line')).to_have_text("3'")
+        minute = card.locator('.banner-status-tier:nth-child(2) .banner-status-line')
+        expect(minute).to_have_text("2'")
+        page.clock.set_fixed_time(datetime.fromtimestamp(now + 60, timezone.utc))
+        expect(minute).to_have_text("3'")
+        page.wait_for_function('document.fonts.status === "loaded"', timeout=15_000)
+        settle_fit(page)
+        top, bottom = screenshot_ink(minute, 1)
+        assert bottom > top, (top, bottom)
         card.scroll_into_view_if_needed()
         page.wait_for_timeout(600)
         banner = card.locator('.match-banner').bounding_box()

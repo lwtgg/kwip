@@ -208,19 +208,6 @@ def kickoff_and_whistle(browser, origin, fixtures, failures, evidence):
         check(failures, 'post: list keeps polling', page.requests[LIST] == 3, dict(page.requests))
         evidence['post, after the final (183 s)'] = dict(page.requests)
 
-        # A settled final still checks the item when the viewer returns, even without an interval.
-        page.requests.clear()
-        toggle_visibility(page.page, False)
-        page.page.wait_for_timeout(200)
-        toggle_visibility(page.page, True)
-        page.page.wait_for_timeout(300)
-        assert page.requests == {ITEM: 1, LIST: 1}, page.requests
-        for _ in range(5):
-            toggle_visibility(page.page, False)
-            page.page.wait_for_timeout(100)
-            toggle_visibility(page.page, True)
-            page.page.wait_for_timeout(100)
-        assert page.requests == {ITEM: 1, LIST: 1}, page.requests
     finally:
         page.close()
 
@@ -291,6 +278,33 @@ def toggle_visibility(page, visible):
       Object.defineProperty(document, 'hidden', {value: !visible, configurable: true});
       document.dispatchEvent(new Event('visibilitychange'));
     }""", visible)
+
+
+def visibility_refresh(browser, origin, fixtures, state):
+    base = fixtures.base
+    fixtures.write(state, 3, 1, 'Live' if state == 'in' else 'FT', base - 3600, base + 3600)
+    page = DetailPage(browser, origin, base, fixtures.assets)
+    try:
+        # Let the first live beat run or the final page spend its one extra item beat.
+        page.tick(61)
+        if state == 'in':
+            assert page.requests == {ITEM: 1, LIST: 1}, page.requests
+        page.requests.clear()
+
+        # Each return has time to complete before the next toggle, so request deduplication
+        # alone cannot hide a missing visibility throttle.
+        toggles = 5 if state == 'in' else 1
+        for _ in range(toggles):
+            toggle_visibility(page.page, False)
+            page.page.wait_for_timeout(100)
+            toggle_visibility(page.page, True)
+            page.page.wait_for_timeout(300)
+
+        counts = dict(page.requests)
+        print(f'{state}: {toggles} visibility returns -> {counts}', flush=True)
+        assert counts == {ITEM: 1, LIST: 1}, (state, counts)
+    finally:
+        page.close()
 
 
 def listing_kickoff(browser, origin, fixtures):
@@ -419,6 +433,8 @@ def main():
                 kickoff_and_whistle(browser, origin, fixtures, failures, evidence)
                 print('pill contradictions:', flush=True)
                 pill_contradictions(browser, origin, fixtures, failures, evidence)
+                visibility_refresh(browser, origin, fixtures, 'post')
+                visibility_refresh(browser, origin, fixtures, 'in')
                 print('stale refresh feedback:', flush=True)
                 check_stale_refresh(browser, origin, fixtures)
                 listing_kickoff(browser, origin, fixtures)
