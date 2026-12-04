@@ -1100,13 +1100,14 @@ def check_matches(browser, origin, assets, dest, text_modes, measure_only=False)
                                     assert abs(geometry['height'] - live) < .02, ('timeline absence changed height', prefix, mode, geometry['height'], live)
                                 if slug == 'matched-live':
                                     progress = card.locator('[role=progressbar]')
-                                    expected = max(0, 100 * (time.time() - event['starts_at']) / (
-                                        event['ends_at'] - event['starts_at']))
                                     actual = progress.evaluate("""el => ({
+                                      now: Date.now() / 1000,
                                       value: Number(el.getAttribute('aria-valuenow')),
                                       fill: 100 * el.firstElementChild.getBoundingClientRect().width /
                                         el.getBoundingClientRect().width
                                     })""")
+                                    expected = max(0, 100 * (actual.pop('now') - event['starts_at']) / (
+                                        event['ends_at'] - event['starts_at']))
                                     assert all(abs(value - expected) <= 1 for value in actual.values()), (
                                         'progress and fill width', prefix, actual, expected)
                                     if mode == 'normal' and slug == 'matched-live':
