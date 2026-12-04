@@ -41,3 +41,14 @@ the lost race, and the seventh tick after six timeouts.
   assertion (feed age) in every post-deploy check.
 - Deploying the cron refreshed the trigger while the wedged record persisted, which is why the deploy
   alone did not restore freshness.
+
+## Verification after merge
+
+Merged `1a316e2`, cron deployed `46687ee1`. A normal stale tick dispatched (`204`) and the feed
+returned to 2.2 minutes old. To prove the recovery path itself, a planted record with an `attemptAt` one
+minute old, a non-existent `attemptId` and `unresolvedTicks: 6` was written: the next stale tick logged
+`decision:"stalled-recovery", stalled:true, dispatch:"accepted", status:204` and started run
+`3713c6b3-91a6-49ba-b850-d156393ebec1`, which succeeded; the reservation then held that new attempt.
+No manual deletion was needed.
+
+Gate on `main`: cron 139/139, root 231/231, worker 9/9, typecheck, lint (0 errors), build, both dry runs.
