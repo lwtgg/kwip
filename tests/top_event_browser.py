@@ -477,6 +477,9 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
         if variant == 'zlive' and not root_text:
             assert page.goto(origin + '/?natural=1', wait_until='domcontentloaded').ok
             expect(frame).to_have_attribute('src', expected)
+        if https_page:
+            # The fixture's HTTPS-to-HTTP proxy can still be fetching Nuxt metadata at teardown.
+            context.unroute_all(behavior='wait')
         assert not errors, errors
         print(f"{width}px {variant} at {200 if root_text else 100}%: {plate_before['width']:.2f} × {plate_before['height']:.2f} plate, "
               f"{before['width']:.2f} × {before['height']:.2f} player, CLS 0", flush=True)

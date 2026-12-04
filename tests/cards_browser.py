@@ -1465,9 +1465,11 @@ def check_row_centre_paint(browser, engine, origin, widths, fixture='halftime', 
                           lambda route: route.fulfill(content_type='image/svg+xml', body=logo))
             page = context.new_page()
             for scale, path in (('listing', '/c/basketball'), ('hero', '/')):
-                assert page.goto(origin + path, wait_until='networkidle').ok
+                goto_hydrated(page, origin + path)
                 card = page.locator('a.event-card:has(.banner-score)').first
                 card.scroll_into_view_if_needed()
+                page.wait_for_function('document.fonts.status === "loaded"', timeout=15_000)
+                expect(card.locator('.banner-lineup')).to_have_attribute('data-fitted', '', timeout=15_000)
                 assert card.locator('.banner-team img').evaluate_all(
                     'imgs => imgs.length === 2 && imgs.every(img => img.complete && img.naturalWidth)')
                 for mode in ('normal', 'root'):
