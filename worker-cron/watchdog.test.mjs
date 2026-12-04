@@ -20,6 +20,7 @@ for (const [label, result, previous, hold, action, reason] of [
   ['exact hard boundary', stale(45 * minute), { hardTicks: 1 }, {}, 'none'],
   ['hard counter resets', stale(44 * minute), { hardTicks: 1 }, {}, 'none'],
   ['stalled', stale(30 * minute, { decision: 'stalled' }), {}, {}, 'notify', 'stalled'],
+  ['stall recovery dispatch', stale(30 * minute, { decision: 'stalled-recovery', dispatch: 'accepted' }), {}, {}, 'notify', 'stalled'],
   ['grace inclusive', stale(15 * minute, { decision: 'stalled' }), {}, {}, 'none', 'stalled'],
   ['grace passed', stale(15 * minute + 1, { decision: 'stalled' }), {}, {}, 'notify', 'stalled'],
   ['hold', stale(60 * minute, { decision: 'stalled' }), {}, { paused: true }, 'none', 'stalled'],
@@ -126,6 +127,25 @@ export function simulation() {
     tick(time = now) { calls.length = 0; return runWatchdogTick(env, time, request) },
   }
 }
+
+test('a failed active-run lookup after release retains stall context and alerts', async () => {
+  const sim = simulation()
+  const cooldownKey = 'cron-dispatch-cooldown.json'
+  sim.generationAt = now - 35 * minute
+  sim.put(cooldownKey, { attemptAt: now - 30 * minute, attemptId: 'old', unresolvedTicks: 6 })
+  sim.fail = (request) => new URL(request.url).pathname.endsWith('/runs')
+    ? new Response(null, { status: 503 }) : undefined
+
+  const result = await sim.tick()
+  assert.equal(result.decision, 'error')
+  assert.equal(result.stage, 'list-runs')
+  assert.equal(result.status, 503)
+  assert.equal(result.dispatch, 'skipped')
+  assert.equal(result.stalled, true)
+  assert.equal(result.alert.action, 'create')
+  assert.match(sim.issues[0].body, /Reason: stalled/)
+  assert.deepEqual(sim.objects.get(cooldownKey).value, { clearedAt: now })
+})
 
 test('healthy → stale → alert → still stale → recovery with request counts', async () => {
   const sim = simulation()
@@ -473,18 +493,26 @@ for (const status of [302, 408, 499, 500, 503]) {
   })
 }
 
-test('a definitive create rejection plus dispatch release stays inside the sixteen-request ceiling', async () => {
-  const sim = simulation()
-  sim.generationAt = now - 30 * minute
-  sim.fail = (r) => r.url.endsWith('/dispatches') || (r.method === 'POST' && r.url.endsWith('/issues')) ? new Response(null, { status: 403 }) : undefined
-  const result = await sim.tick()
-  assert.equal(result.status, 403)
-  assert.equal(result.alert.reason, 'missing-issues-scope')
-  assert.equal(result.refreshSubrequests, 10)
-  assert.equal(result.alertSubrequests, 6)
-  assert.equal(result.subrequests, 16)
-  assert.equal(sim.objects.get(alertKey).value.pendingCreate, undefined)
-})
+for (const [label, recoverStall, refreshSubrequests] of [
+  ['ordinary dispatch', false, 10],
+  ['stall recovery dispatch', true, 12],
+]) {
+  test(`a definitive create rejection after ${label} can still clean up its intent`, async () => {
+    const sim = simulation()
+    sim.generationAt = now - 35 * minute
+    if (recoverStall) {
+      sim.put('cron-dispatch-cooldown.json', { attemptAt: now - 30 * minute, attemptId: 'old', unresolvedTicks: 5 })
+    }
+    sim.fail = (r) => r.url.endsWith('/dispatches') || (r.method === 'POST' && r.url.endsWith('/issues')) ? new Response(null, { status: 403 }) : undefined
+    const result = await sim.tick()
+    assert.equal(result.status, 403)
+    assert.equal(result.alert.reason, 'missing-issues-scope')
+    assert.equal(result.refreshSubrequests, refreshSubrequests)
+    assert.equal(result.alertSubrequests, 6)
+    assert.equal(result.subrequests, refreshSubrequests + 6)
+    assert.equal(sim.objects.get(alertKey).value.pendingCreate, undefined)
+  })
+}
 
 test('a failed create-intent cleanup is contained and preserves the primary rejection', async () => {
   const sim = simulation()

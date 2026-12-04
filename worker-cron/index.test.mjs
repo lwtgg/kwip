@@ -130,7 +130,7 @@ test('a missing listsVerifiedAt field is eligible for dispatch', async () => {
   assert.equal(http.requests.length, 9)
 })
 
-test('an accepted dispatch stays suppressed across ticks while the run list is stale', async () => {
+test('an accepted dispatch stays suppressed until the sixth missing-run lookup', async () => {
   let state = null
   let posts = 0
   let listings = 0
@@ -156,14 +156,19 @@ test('an accepted dispatch stays suppressed across ticks while the run list is s
   assert.equal((await runTick(env, now + 5 * minute, http)).decision, 'cooldown')
   assert.equal(posts, 1)
   assert.equal(listings, 6)
-  for (let tick = 2; tick <= 7; tick++) {
+  for (let tick = 2; tick < 6; tick++) {
     const result = await runTick(env, now + tick * 5 * minute, http)
-    assert.equal(result.decision, tick >= 6 ? 'stalled' : 'cooldown')
-    assert.equal(result.unresolvedTicks, Math.min(tick, 6))
+    assert.equal(result.decision, 'cooldown')
+    assert.equal(result.unresolvedTicks, tick)
     assert.equal(result.reason, 'run-not-visible')
   }
   assert.equal(posts, 1)
-  assert.equal(listings, 12)
+  const result = await runTick(env, now + 30 * minute, http)
+  assert.equal(result.decision, 'stalled-recovery')
+  assert.equal(result.dispatch, 'accepted')
+  assert.equal(result.stalled, true)
+  assert.equal(posts, 2)
+  assert.equal(listings, 16)
 })
 
 for (const [label, corrupt] of [
@@ -370,13 +375,55 @@ test('a skewed matching run can be identified and only that run can release the 
   assert.equal((await runTick(env, nextTick + 5 * minute, retry.fetch)).decision, 'dispatch')
 })
 
-test('a legacy reservation surfaces as stalled without attaching an unrelated run', async () => {
-  const http = fixture(manifest(), reservation({ until: now + 10 * minute, unresolvedTicks: 5 }), written())
-  const result = await runTick(env, now + 15 * minute, http.fetch)
-  assert.equal(result.decision, 'stalled')
-  assert.equal(result.reason, 'legacy-reservation')
-  assert.equal(http.requests.length, 3)
-  assert.deepEqual(await http.requests.at(-1).json(), { until: now + 10 * minute, unresolvedTicks: 6 })
+test('a legacy reservation is released on the sixth unresolved tick', async () => {
+  const tick = now + 15 * minute
+  const http = fixture(manifest(), reservation({ until: now + 10 * minute, unresolvedTicks: 5 }),
+    written(), ...idle(), written(), accepted())
+  const result = await runTick(env, tick, http.fetch)
+  assert.equal(result.decision, 'stalled-recovery')
+  assert.equal(result.stalled, true)
+  assert.deepEqual(await http.requests[2].json(), { clearedAt: tick })
+})
+
+test('a capped reservation is released before claiming and dispatching a new attempt', async () => {
+  const attempt = { attemptAt: now - 30 * minute, attemptId: 'old-attempt', unresolvedTicks: 6 }
+  const http = fixture(Response.json({ listsVerifiedAt: timestamp(60) }), reservation(attempt),
+    new Response(null, { headers: { ETag: '"released"' } }), ...idle(), written(), accepted())
+  const result = await runTick(env, now, http.fetch)
+  assert.equal(result.decision, 'stalled-recovery')
+  assert.equal(result.dispatch, 'accepted')
+  const [release, claim] = http.requests.filter((request) => request.method === 'PUT')
+  assert.equal(release.headers.get('if-match'), '"claim"')
+  assert.deepEqual(await release.json(), { clearedAt: now })
+  assert.equal(claim.headers.get('if-match'), '"released"')
+  const claimBody = await claim.json()
+  const { attemptId } = claimBody
+  assert.match(attemptId, /^[0-9a-f-]{36}$/)
+  assert.notEqual(attemptId, attempt.attemptId)
+  assert.deepEqual(claimBody, { attemptAt: now, attemptId })
+  assert.deepEqual(await http.requests.at(-1).json(), { ref: 'main', inputs: { cron_attempt: attemptId } })
+})
+
+test('a release conflict leaves dispatch to the tick that owns the reservation', async () => {
+  const attempt = { attemptAt: now - 30 * minute, attemptId: 'old-attempt', unresolvedTicks: 6 }
+  const http = fixture(Response.json({ listsVerifiedAt: timestamp(60) }), reservation(attempt), new Response(null, { status: 412 }))
+  assert.deepEqual(await runTick(env, now, http.fetch), {
+    ageMs: 60 * minute, decision: 'cooldown', dispatch: 'skipped',
+  })
+  assert.deepEqual(http.requests.map((request) => request.method), ['GET', 'GET', 'PUT'])
+  assert.equal(http.requests[2].headers.get('if-match'), '"claim"')
+  assert.deepEqual(await http.requests[2].json(), { clearedAt: now })
+})
+
+test('a second tick claiming the released reservation wins before dispatch', async () => {
+  const attempt = { attemptAt: now - 30 * minute, attemptId: 'old-attempt', unresolvedTicks: 6 }
+  const http = fixture(Response.json({ listsVerifiedAt: timestamp(60) }), reservation(attempt),
+    new Response(null, { headers: { ETag: '"released"' } }), ...idle(), new Response(null, { status: 412 }))
+  const result = await runTick(env, now, http.fetch)
+  assert.equal(result.decision, 'cooldown')
+  assert.equal(result.dispatch, 'skipped')
+  assert.equal(http.requests.at(-1).headers.get('if-match'), '"released"')
+  assert.ok(http.requests.every((request) => request.method !== 'POST'))
 })
 
 test('a paginated search resumes with the same bounds and retries the same page after an error', async () => {
@@ -403,7 +450,7 @@ test('a paginated search resumes with the same bounds and retries the same page 
   assert.deepEqual(await second.requests.at(-1).json(), { ...attempt, runId: 42 })
 })
 
-test('six GitHub timeouts mark both listing and identified-run reconciliation stalled', async () => {
+test('six GitHub timeouts mark reconciliation stalled and the seventh tick dispatches', async () => {
   for (const runId of [undefined, 42]) {
     let state = { attemptAt: now, attemptId: 'unique-attempt', runId }
     for (let tick = 1; tick <= 6; tick++) {
@@ -421,6 +468,12 @@ test('six GitHub timeouts mark both listing and identified-run reconciliation st
       assert.equal(state.runId, runId)
       assert.equal(state.unresolvedTicks, tick)
     }
+    const tick = now + 35 * minute
+    const retry = fixture(manifest(), reservation(state), written(), ...idle(), written(), accepted())
+    const result = await runTick(env, tick, retry.fetch)
+    assert.equal(result.decision, 'stalled-recovery')
+    assert.equal(result.dispatch, 'accepted')
+    assert.deepEqual(await retry.requests[2].json(), { clearedAt: tick })
   }
 })
 
