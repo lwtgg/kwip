@@ -19,23 +19,24 @@ minute before the attempt to allow for GitHub clock skew, reading one page of up
 slice that reaches GitHub's 1,000-result cap, searches the older half first,
 then advances through the remaining time. It saves its position and returns
 to that starting point after reaching the sweep’s original time horizon so
-delayed results can appear. After six consecutive unresolved ticks, including failed GitHub
-lookups, it logs `decision: "stalled"` with the reason and keeps checking. A confirmed active run resets the count. On the next stale
-tick after a release, the Worker checks every active workflow status before
-attempting a new dispatch.
+delayed results can appear. A confirmed active run resets the count. On the
+sixth unresolved lookup, the Worker conditionally releases the reservation
+and checks every active workflow status before claiming a fresh attempt. If
+the sixth lookup fails, the Worker records `decision: "stalled"` and recovers
+on the next stale tick. A recovery tick still triggers the stalled alert
+subject to the existing alert rules. An ETag conflict defers dispatch.
 
-The sixteen-subrequest ceiling in `wrangler.jsonc` is approved for this Worker
-on Workers Paid against a budget of 1,000 subrequests per invocation. A
-routine healthy tick reads the manifest and alert state.
-A reconciliation tick uses at most four subrequests. A dispatch tick uses
-nine, with a tenth for the conditional release if GitHub explicitly rejects
-the dispatch.
+The eighteen-subrequest ceiling in `wrangler.jsonc` covers the extra lookup
+and release on a stall recovery tick. A routine healthy tick reads the
+manifest and alert state. Reconciliation before recovery uses at most four
+subrequests. A normal dispatch tick uses nine, with a tenth for the
+conditional release if GitHub explicitly rejects the dispatch.
 
-## Recover a stalled or legacy reservation
+## Manually recover a reservation
 
-Use this procedure for a `stalled` record or during rollout if the existing R2
-reservation has neither an `attemptId` nor a `runId`. For a legacy
-`{ "until": ... }` record, the attempt time is `until` minus 600,000 ms.
+Use this procedure for a rollout or when automatic recovery is unavailable.
+For a legacy `{ "until": ... }` record, the attempt time is `until` minus
+600,000 ms.
 Merge the `cron_attempt` workflow input to `main` before deploying a pinger
 that sends it.
 
@@ -154,8 +155,8 @@ conditional state write + close + state clear: six total including manifest,
 four extra beyond a normal healthy tick (five if a direct lookup is needed
 when search temporarily omits a known issue). An explicit dispatch rejection can
 still use ten refresh requests. A definitive issue-create rejection adds one
-conditional cleanup write to the five-call alert path, for a maximum of sixteen
-requests overall; other alert paths retain their five-extra ceiling.
+conditional cleanup write to the five-call alert path, for a maximum of eighteen
+requests on a stall recovery tick. Other alert paths retain their five-extra ceiling.
 
 Rollout uses two fine-grained credentials scoped to `lwtgg/kwip`, plus an existing
 `feed-stale` label. `GITHUB_REFRESH_TOKEN` needs **Actions: Read and write** for

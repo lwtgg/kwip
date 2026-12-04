@@ -474,18 +474,26 @@ for (const status of [302, 408, 499, 500, 503]) {
   })
 }
 
-test('a definitive create rejection plus dispatch release stays inside the sixteen-request ceiling', async () => {
-  const sim = simulation()
-  sim.generationAt = now - 30 * minute
-  sim.fail = (r) => r.url.endsWith('/dispatches') || (r.method === 'POST' && r.url.endsWith('/issues')) ? new Response(null, { status: 403 }) : undefined
-  const result = await sim.tick()
-  assert.equal(result.status, 403)
-  assert.equal(result.alert.reason, 'missing-issues-scope')
-  assert.equal(result.refreshSubrequests, 10)
-  assert.equal(result.alertSubrequests, 6)
-  assert.equal(result.subrequests, 16)
-  assert.equal(sim.objects.get(alertKey).value.pendingCreate, undefined)
-})
+for (const [label, recoverStall, refreshSubrequests] of [
+  ['ordinary dispatch', false, 10],
+  ['stall recovery dispatch', true, 12],
+]) {
+  test(`a definitive create rejection after ${label} can still clean up its intent`, async () => {
+    const sim = simulation()
+    sim.generationAt = now - 35 * minute
+    if (recoverStall) {
+      sim.put('cron-dispatch-cooldown.json', { attemptAt: now - 30 * minute, attemptId: 'old', unresolvedTicks: 5 })
+    }
+    sim.fail = (r) => r.url.endsWith('/dispatches') || (r.method === 'POST' && r.url.endsWith('/issues')) ? new Response(null, { status: 403 }) : undefined
+    const result = await sim.tick()
+    assert.equal(result.status, 403)
+    assert.equal(result.alert.reason, 'missing-issues-scope')
+    assert.equal(result.refreshSubrequests, refreshSubrequests)
+    assert.equal(result.alertSubrequests, 6)
+    assert.equal(result.subrequests, refreshSubrequests + 6)
+    assert.equal(sim.objects.get(alertKey).value.pendingCreate, undefined)
+  })
+}
 
 test('a failed create-intent cleanup is contained and preserves the primary rejection', async () => {
   const sim = simulation()
