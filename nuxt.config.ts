@@ -31,7 +31,8 @@ export default defineNuxtConfig({
   hooks: {
     'nitro:config'(config) {
       // Workers use public/_headers; these defaults are for Nitro's Node static handler.
-      if (config.preset === 'node-server') {
+      // Nitro accepts node_server as well as node-server, and only normalises it after this hook.
+      if (/^node[-_]server$/.test(String(config.preset ?? '').toLowerCase())) {
         config.routeRules = {
           ...config.routeRules,
           '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
