@@ -360,7 +360,7 @@ onBeforeUnmount(() => {
             :data-hangul="hangul.test(line) ? '' : undefined" :style="{ '--banner-chars': line.length }">{{ line }}</span>
         </div>
         <div v-if="!stale" class="banner-progress">
-          <LiveProgress :starts-at="stream.starts_at" :ends-at="stream.ends_at" :always-live="stream.always_live" :now="now ?? initialNow" />
+          <LiveProgress v-if="match.state === 'in'" :starts-at="stream.starts_at" :ends-at="stream.ends_at" :always-live="stream.always_live" :now="now ?? initialNow" />
         </div>
       </div>
     </div>

@@ -21,10 +21,12 @@ watch(data, (next) => {
   }
 }, { immediate: true, flush: 'sync' })
 
+const listCapture = computed(() => data.value?.capturedAt ?? data.value?.timestamp)
 const { isStale, nowSeconds, retry, retrying, retryMessage } = useFeedFreshness(
   () => data.value?.timestamp,
   freshAt,
   receivedAt,
+  () => data.value?.listsVerifiedAt,
 )
 
 function handleRefresh() {
@@ -174,6 +176,7 @@ if (data.value && !matchedCategory.value) {
           :stream="stream"
           heading-level="h2"
           :now="nowSeconds"
+          :captured-at="listCapture"
           :stale="isStale"
         />
       </div>

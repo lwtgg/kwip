@@ -21,8 +21,11 @@ test('every traffic report request stays below 9,000 SQL characters', async (t) 
     else process.env.CLOUDFLARE_API_TOKEN = originalToken
   }
 
+  const SQL_LIMIT = 10_000
+  const safetyMargin = 1_000 // Leave room for future predicates and parameter values.
+  const queryBudget = SQL_LIMIT - safetyMargin
   assert.equal(bodies.length, 6)
   for (const [index, body] of bodies.entries()) {
-    assert.ok(body.length < 9000, `Traffic report query ${index + 1} is ${body.length} characters (expected < 9000)`)
+    assert.ok(body.length < queryBudget, `Traffic report query ${index + 1} is ${body.length} characters (expected < ${queryBudget})`)
   }
 })

@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 import copy
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -41,12 +42,13 @@ class Fixtures:
         self.detail = json.loads((self.assets / 'stream.json').read_text())
         self.listing = json.loads((self.assets / 'streams.json').read_text())
 
-    def write(self, state, away, home, detail, starts_at, ends_at):
+    def write(self, state, away, home, detail, starts_at, ends_at, timestamp=None):
         item = copy.deepcopy(self.detail)
+        item['timestamp'] = timestamp if timestamp is not None else self.base
         item['data'].update(starts_at=starts_at, ends_at=ends_at, match=match(state, away, home, detail))
         (self.assets / 'stream.json').write_text(json.dumps(item))
         listing = copy.deepcopy(self.listing)
-        listing['timestamp'] = self.base
+        listing['timestamp'] = item['timestamp']
         for category in listing['streams']:
             for event in category['streams']:
                 if event['uri_name'] == URI:
@@ -149,6 +151,7 @@ def kickoff_and_whistle(browser, origin, fixtures, failures, evidence):
     page = DetailPage(browser, origin, t0, fixtures.assets)
     try:
         expect(page.hero).to_be_visible()
+        expect(page.hero.locator('[role=progressbar]')).to_have_count(0)
         check(failures, 'pre: hero reads Upcoming', 'Upcoming' in page.tiers(), page.tiers())
         check(failures, 'pre: pill reads Upcoming', page.pill.inner_text().startswith('Upcoming'), page.pill.inner_text())
         check(failures, 'pre, outside the margin: item not fetched on load', page.loaded == 0, page.loaded)
@@ -194,11 +197,17 @@ def kickoff_and_whistle(browser, origin, fixtures, failures, evidence):
         evidence['in -> post, the final tick (60 s)'] = dict(page.requests)
         page.requests.clear()
 
+        expect(page.page.get_by_text('This event has ended.', exact=False)).to_be_visible()
+        expect(page.hero.locator('[role=progressbar]')).to_have_count(0)
+        fixtures.write('post', 3, 1, 'Final', starts, ends)
         for _ in range(3):
             page.tick(61)
-        check(failures, 'post: item polling stopped', page.requests[ITEM] == 0, dict(page.requests))
-        check(failures, 'post: list polling stopped', page.requests[LIST] == 0, dict(page.requests))
+        assert page.scores() == ['3', '1'], page.scores()
+
+        check(failures, 'post: item polls once more', page.requests[ITEM] == 1, dict(page.requests))
+        check(failures, 'post: list keeps polling', page.requests[LIST] == 3, dict(page.requests))
         evidence['post, after the final (183 s)'] = dict(page.requests)
+
     finally:
         page.close()
 
@@ -209,6 +218,7 @@ def pill_contradictions(browser, origin, fixtures, failures, evidence):
     page = DetailPage(browser, origin, t0, fixtures.assets)
     try:
         expect(page.hero).to_be_visible()
+        expect(page.hero.locator('[role=progressbar]')).to_have_count(0)
         check(failures, 'pre past kickoff: hero reads Upcoming', 'Upcoming' in page.tiers(), page.tiers())
         check(failures, 'pre past kickoff: pill reads Upcoming, not Live', page.pill.inner_text() == 'Upcoming', page.pill.inner_text())
         # Well under the 60 s cadence, so this is the zero-delay arm and not a beat. Wait for it
@@ -230,6 +240,7 @@ def pill_contradictions(browser, origin, fixtures, failures, evidence):
     page = DetailPage(browser, origin, t0, fixtures.assets)
     try:
         expect(page.hero).to_be_visible()
+        expect(page.hero.locator('[role=progressbar]')).to_have_count(0)
         check(failures, 'pre long past kickoff: hero reads Delayed', 'Delayed' in page.tiers(), page.tiers())
         check(failures, 'pre long past kickoff: pill reads Delayed', page.pill.inner_text() == 'Delayed', page.pill.inner_text())
         # Well under the 60 s cadence, so this is the zero-delay arm and not a beat. Wait for it
@@ -253,10 +264,83 @@ def pill_contradictions(browser, origin, fixtures, failures, evidence):
         expect(page.hero).to_be_visible()
         check(failures, 'in past the window: hero reads Live', 'Live' in page.tiers(), page.tiers())
         check(failures, 'in past the window: pill reads Live, not Ended', page.pill.inner_text() == 'Live', page.pill.inner_text())
+        expect(page.page.get_by_text('This event has ended.', exact=False)).to_have_count(0)
         # Already live: polling starts on mount and the first beat is the cadence, not a zero-delay arm.
         page.tick(61)
         check(failures, 'in past the window: item polls on the cadence', page.requests[ITEM] == 1, dict(page.requests))
         evidence['in past the window (61 s)'] = dict(page.requests)
+    finally:
+        page.close()
+
+
+def toggle_visibility(page, visible):
+    page.evaluate("""visible => {
+      Object.defineProperty(document, 'hidden', {value: !visible, configurable: true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""", visible)
+
+
+def visibility_refresh(browser, origin, fixtures, state):
+    base = fixtures.base
+    fixtures.write(state, 3, 1, 'Live' if state == 'in' else 'FT', base - 3600, base + 3600)
+    page = DetailPage(browser, origin, base, fixtures.assets)
+    try:
+        # Let the first live beat run or the final page spend its one extra item beat.
+        page.tick(61)
+        if state == 'in':
+            assert page.requests == {ITEM: 1, LIST: 1}, page.requests
+        page.requests.clear()
+
+        # Each return has time to complete before the next toggle, so request deduplication
+        # alone cannot hide a missing visibility throttle.
+        toggles = 5 if state == 'in' else 1
+        for _ in range(toggles):
+            toggle_visibility(page.page, False)
+            page.page.wait_for_timeout(100)
+            toggle_visibility(page.page, True)
+            page.page.wait_for_timeout(300)
+
+        counts = dict(page.requests)
+        print(f'{state}: {toggles} visibility returns -> {counts}', flush=True)
+        assert counts == {ITEM: 1, LIST: 1}, (state, counts)
+    finally:
+        page.close()
+
+
+def listing_kickoff(browser, origin, fixtures):
+    base = fixtures.base
+    fixtures.write('pre', None, None, 'Scheduled', base + 30, base + 7200, timestamp=base - 960)
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.clock.install(time=base)
+        page.route(f'{origin}{LIST}', lambda route: route.fulfill(
+            body=(fixtures.assets / 'streams.json').read_bytes(), content_type='application/json',
+            headers={'cache-control': 'no-store'},
+        ))
+        page.goto(origin, wait_until='networkidle')
+        page.wait_for_selector('html[data-hydrated]')
+        notice = page.get_by_role('status').filter(has_text='The last update was at least 15 minutes ago.')
+        expect(notice).to_be_visible()
+        fixtures.write('in', 0, 0, "2'", base + 30, base + 7200, timestamp=base)
+        page.clock.fast_forward(61_000)
+        expect(notice).to_have_count(0)
+        expect(page.get_by_role('region', name='Featured event').get_by_role('link')).to_have_accessible_name(
+            re.compile("Live\\. 3'"))
+
+
+def stale_minute(browser, origin, fixtures):
+    base = fixtures.base
+    fixtures.write('in', 1, 0, "58'", base - 3600, base + 7200, timestamp=base - 180)
+    page = DetailPage(browser, origin, base, fixtures.assets)
+    try:
+        assert "61'" in page.tiers(), page.tiers()
+        toggle_visibility(page.page, False)
+        page.page.clock.fast_forward(120 * 60_000)
+        expect(page.hero.get_by_text("58'", exact=True)).to_be_visible()
+        assert 'Listed live · Unconfirmed' in page.tiers(), page.tiers()
+        expect(page.pill).to_have_text('Listed live· Unconfirmed')
+        expect(page.hero.locator('xpath=../span')).to_contain_text("Listed live · Unconfirmed. 58'")
+        assert not page.requests, page.requests
     finally:
         page.close()
 
@@ -349,8 +433,12 @@ def main():
                 kickoff_and_whistle(browser, origin, fixtures, failures, evidence)
                 print('pill contradictions:', flush=True)
                 pill_contradictions(browser, origin, fixtures, failures, evidence)
+                visibility_refresh(browser, origin, fixtures, 'post')
+                visibility_refresh(browser, origin, fixtures, 'in')
                 print('stale refresh feedback:', flush=True)
                 check_stale_refresh(browser, origin, fixtures)
+                listing_kickoff(browser, origin, fixtures)
+                stale_minute(browser, origin, fixtures)
             finally:
                 browser.close()
     print('requests:', json.dumps(evidence, indent=2))

@@ -7,6 +7,7 @@ const props = withDefaults(
     category?: string
     streams: FeedStreamItem[]
     now?: number
+    capturedAt?: number
     stale?: boolean
     linkBase?: string
     metricLabel?: 'viewers' | 'views'
@@ -59,6 +60,7 @@ const categoryHref = computed(() => {
         <StreamCard
           :stream="stream"
           :now="now"
+          :captured-at="capturedAt"
           :stale="stale"
           :to="`${linkBase}/${stream.uri_name}`"
           :metric-label="metricLabel"

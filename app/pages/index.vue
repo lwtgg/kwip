@@ -18,10 +18,12 @@ watch(data, (next) => {
   }
 }, { immediate: true, flush: 'sync' })
 
+const listCapture = computed(() => data.value?.capturedAt ?? data.value?.timestamp)
 const { isStale, nowSeconds, retry, retrying, retryMessage } = useFeedFreshness(
   () => data.value?.timestamp,
   freshAt,
   receivedAt,
+  () => data.value?.listsVerifiedAt,
 )
 
 function handleRefresh() {
@@ -59,14 +61,13 @@ function slugifyCategory(name: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
-// SPEC: "Live now" rail — ordered by viewers desc, only always_live === 0 and ends_at > now (and started)
+// Live scores take precedence over the scheduled window.
 const liveNowStreams = computed(() =>
   allStreams.value
     .filter(
       (s) =>
         (s.always_live ?? 0) === 0 &&
-        s.starts_at <= nowSeconds.value &&
-        s.ends_at > nowSeconds.value,
+        (s.match ? s.match.state === 'in' : s.starts_at <= nowSeconds.value && s.ends_at > nowSeconds.value),
     )
     .sort((a, b) => viewerCount(b) - viewerCount(a)),
 )
@@ -81,7 +82,7 @@ const alwaysLiveStreams = computed(() =>
 // SPEC: Upcoming block — starts_at > now, showing a relative countdown
 const upcomingStreams = computed(() =>
   allStreams.value
-    .filter((s) => (s.always_live ?? 0) === 0 && s.starts_at > nowSeconds.value)
+    .filter((s) => (s.always_live ?? 0) === 0 && s.starts_at > nowSeconds.value && (!s.match || s.match.state === 'pre'))
     .sort((a, b) => a.starts_at - b.starts_at),
 )
 
@@ -207,7 +208,7 @@ useSeoMeta({
       <template v-else>
         <!-- Hero -->
         <section v-if="heroStream" aria-label="Featured event">
-          <StreamCard :stream="heroStream" :now="nowSeconds" :stale="isStale" :hero-embed="heroEmbed || undefined"
+          <StreamCard :stream="heroStream" :now="nowSeconds" :captured-at="listCapture" :stale="isStale" :hero-embed="heroEmbed || undefined"
             :hero-live="heroLive" hero scale="hero" heading-level="h1" />
         </section>
 
@@ -217,7 +218,7 @@ useSeoMeta({
           <GroupHeader heading-id="next-up-heading" title="Next up" />
           <ul class="row-list">
             <li v-for="stream in nextUpStreams" :key="stream.uri_name" class="min-w-0">
-              <StreamCard :stream="stream" :now="nowSeconds" :stale="isStale" />
+              <StreamCard :stream="stream" :now="nowSeconds" :captured-at="listCapture" :stale="isStale" />
             </li>
           </ul>
         </section>
@@ -228,6 +229,7 @@ useSeoMeta({
           :title="isStale ? 'Last listed availability' : 'Live now'"
           :streams="otherLiveStreams"
           :now="nowSeconds"
+          :captured-at="listCapture"
           :stale="isStale"
         />
 
@@ -237,6 +239,7 @@ useSeoMeta({
           title="24/7"
           :streams="alwaysLiveStreams"
           :now="nowSeconds"
+          :captured-at="listCapture"
           :stale="isStale"
         />
 
@@ -248,6 +251,7 @@ useSeoMeta({
           :category="rail.cat.category"
           :streams="rail.streams"
           :now="nowSeconds"
+          :captured-at="listCapture"
           :stale="isStale"
         />
 
@@ -260,6 +264,7 @@ useSeoMeta({
               :key="stream.id"
               :stream="stream"
               :now="nowSeconds"
+              :captured-at="listCapture"
               :stale="isStale"
             />
           </div>
