@@ -10,6 +10,8 @@
     "deploy": "pnpm snapshot && pnpm build && wrangler deploy",
     "test": "node --test tests/*.test.ts",
     "test:cron": "pnpm --dir worker-cron test",
+    "test:worker": "node --test tests/hunt1-routing.worker.mjs",
+    "test:node-preset": "env -u NITRO_PRESET nuxt build --preset node_server && node --test tests/node-preset.build.mjs",
     "typecheck": "nuxt typecheck",
     "lint": "oxlint app server scripts tests worker-cron",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:cron && pnpm build && wrangler deploy --dry-run --outdir /tmp/kwip-dry",

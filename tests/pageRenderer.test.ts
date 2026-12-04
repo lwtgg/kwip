@@ -283,6 +283,9 @@ test('canonical variants redirect before SSR and preserve the raw query', async 
     ['/live//x', '/live/x'],
     ['/VODS/Replay', '/vods/Replay'],
     ['/ABOUT/', '/about'],
+    ['/c/Football', '/c/football'],
+    ['/c/Football/', '/c/football'],
+    ['/C//%2FFootball%2f//', '/c/football'],
     ['/sitemap.xml/', '/sitemap.xml'],
   ]) {
     const query = '?a=%2f&a=//&b=%zz&spaces=%20+'

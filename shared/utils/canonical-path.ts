@@ -5,5 +5,6 @@ export function canonicalPath(path: string): string {
     .replace(/%2f/gi, '/')
     .replace(/\/{2,}/g, '/')
     .replace(/\/+$/, '')
-    .replace(/^\/(live|vods|c|about|mirrors|sitemap\.xml)(?=\/|$)/i, prefix => prefix.toLowerCase()) || '/'
+    .replace(/^\/(live|vods|c|about|mirrors|sitemap\.xml)(?=\/|$)/i, prefix => prefix.toLowerCase())
+    .replace(/^\/c\/[^/]+$/, category => category.toLowerCase()) || '/'
 }

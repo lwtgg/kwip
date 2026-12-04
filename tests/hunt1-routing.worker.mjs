@@ -1,4 +1,4 @@
-// Run after pnpm build: node --test tests/hunt1-routing.worker.mjs
+// Run pnpm test:worker after pnpm build.
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -65,6 +65,9 @@ test('D1 redirects path variants and emits matching canonical and Open Graph URL
     ['/VODS//Replay//', '/vods/Replay'],
     ['/LIVE/league%2FDay%2fEvent', '/live/league/Day/Event'],
     ['/ABOUT/', '/about'],
+    ['/c/Football', '/c/football'],
+    ['/c/Football/', '/c/football'],
+    ['/C//%2FFootball%2f//', '/c/football'],
     ['/live/Slug//', '/live/Slug'],
     ['/live//Slug', '/live/Slug'],
   ]) {
@@ -154,6 +157,13 @@ test('D8 error pages emit absolute Open Graph and canonical URLs', async () => {
   const html = await response.text()
   assert.match(html, /rel="canonical" href="https:\/\/kwip\.fyi\/nonexistent-page"/)
   assert.match(html, /property="og:url" content="https:\/\/kwip\.fyi\/nonexistent-page"/)
+})
+
+test('robots.txt advertises its cache lifetime', async () => {
+  const response = await request('/robots.txt')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=30, stale-while-revalidate=300')
+  await response.body?.cancel()
 })
 
 test('D9 sitemap variants converge and cache hits set and clear the internal cookie', async () => {

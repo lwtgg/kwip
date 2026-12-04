@@ -30,6 +30,15 @@ export default defineNuxtConfig({
   vite: { plugins: [tailwindcss()] },
   hooks: {
     'nitro:config'(config) {
+      // Workers use public/_headers; these defaults are for Nitro's Node static handler.
+      // Nitro accepts node_server as well as node-server, and only normalises it after this hook.
+      if (/^node[-_]server$/.test(String(config.preset ?? '').toLowerCase())) {
+        config.routeRules = {
+          ...config.routeRules,
+          '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
+          '/_nuxt/builds/latest.json': { headers: { 'cache-control': 'public, max-age=1' } },
+        }
+      }
       // Let missing chunks fall through to our no-store 404. Nitro/Cloudflare
       // still serve existing assets from the manifest, before app middleware.
       for (const asset of config.publicAssets ?? []) {
@@ -57,12 +66,8 @@ export default defineNuxtConfig({
       handler: fileURLToPath(new URL('./server/handlers/banner-image.ts', import.meta.url)),
     }],
     routeRules: {
-      // Workers use public/_headers; these defaults are for Nitro's Node static handler.
-      ...(process.env.NITRO_PRESET === 'node-server' ? {
-        '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
-        '/_nuxt/builds/latest.json': { headers: { 'cache-control': 'public, max-age=1' } },
-      } : {}),
       '/sitemap.xml': { headers: { 'cache-control': 'public, max-age=30, stale-while-revalidate=300' } },
+      '/robots.txt': { headers: { 'cache-control': 'public, max-age=30, stale-while-revalidate=300' } },
       '/api/**': { headers: { 'cache-control': 'no-store' } },
       '/go/**': { headers: { 'cache-control': 'no-store' } },
     },
