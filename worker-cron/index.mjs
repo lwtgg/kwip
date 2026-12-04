@@ -113,6 +113,8 @@ export async function runTick(env, now, request = fetch, context) {
   let dispatch = 'skipped'
   let dispatchStatus
   let recordUnresolved
+  let stalled = false
+  const outcome = (details) => ({ ageMs, dispatch, ...(stalled ? { stalled } : {}), ...details })
   try {
     // Read through the native binding when deployed, so malformed S3 secrets
     // do not hide the manifest age or force alert I/O before the grace boundary.
@@ -141,7 +143,7 @@ export async function runTick(env, now, request = fetch, context) {
     if (context && freshness.decision === 'fresh') return { ...freshness, dispatch }
 
     stage = 'cooldown-read'
-    const cooldown = await bucket.read(cooldownKey)
+    let cooldown = await bucket.read(cooldownKey)
     if (cooldown && !/^"[^"]+"$/.test(cooldown.etag ?? '')) {
       throw new TickFailure('invalid-cooldown-etag')
     }
@@ -152,16 +154,16 @@ export async function runTick(env, now, request = fetch, context) {
     const attemptAt = record?.attemptAt ?? legacyAttemptAt
     const unresolved = Number.isSafeInteger(attemptAt) && attemptAt >= 0 && attemptAt <= now + maxClockSkewMs
     const manifestAdvanced = unresolved && Date.parse(verifiedAt) > attemptAt
-    const cleared = Number.isSafeInteger(record?.clearedAt)
-    const release = async (previous, decision) => {
+    const release = async (previous) => {
       stage = 'cooldown-release'
       if (!/^"[^"]+"$/.test(previous.etag ?? '')) throw new TickFailure('invalid-cooldown-etag')
-      const released = await bucket.writeReservation({ clearedAt: now }, previous)
-      return { ageMs, decision: released ? decision : 'cooldown', dispatch }
+      return bucket.writeReservation({ clearedAt: now }, previous)
     }
 
     if (freshness.decision === 'fresh') {
-      if (manifestAdvanced) return await release(cooldown, 'manifest-advanced')
+      if (manifestAdvanced) {
+        return outcome({ decision: await release(cooldown) ? 'manifest-advanced' : 'cooldown' })
+      }
       if (!unresolved) return { ...freshness, dispatch }
     }
 
@@ -180,14 +182,19 @@ export async function runTick(env, now, request = fetch, context) {
         },
       })
     }
-    if (unresolved && !manifestAdvanced) {
+    const misses = Number.isSafeInteger(record?.unresolvedTicks) && record.unresolvedTicks > 0
+      ? record.unresolvedTicks : 0
+    const reconcile = async () => {
       stage = 'reconcile-run'
       const { attemptId, runId } = record
-      const misses = Number.isSafeInteger(record.unresolvedTicks) && record.unresolvedTicks > 0
-        ? record.unresolvedTicks : 0
       recordUnresolved = async (details, cursor = {}) => {
-        stage = 'cooldown-write'
         const unresolvedTicks = Math.min(misses + 1, stalledAfterTicks)
+        // A successful lookup can recover now. A failed lookup records the
+        // stall so the next tick can recover without retrying reconciliation.
+        if (unresolvedTicks === stalledAfterTicks && details.decision !== 'error') {
+          return outcome({ ...details, decision: 'stalled', unresolvedTicks })
+        }
+        stage = 'cooldown-write'
         const updated = await bucket.writeReservation({ ...record, ...cursor, unresolvedTicks }, cooldown)
         if (!updated) return { ageMs, dispatch, ...details, counterWriteConflict: true }
         return {
@@ -208,7 +215,9 @@ export async function runTick(env, now, request = fetch, context) {
         const run = parseJson(await response.text())
         if (run?.id !== runId) throw new TickFailure('invalid-run-identity')
         if (run.conclusion === 'action_required') throw new TickFailure('workflow-paused')
-        if (run.status === 'completed') return await release(cooldown, 'attempt-dead')
+        if (run.status === 'completed') {
+          return outcome({ decision: await release(cooldown) ? 'attempt-dead' : 'cooldown' })
+        }
         if (activeStatuses.includes(run.status)) {
           if (misses) {
             stage = 'cooldown-write'
@@ -283,6 +292,20 @@ export async function runTick(env, now, request = fetch, context) {
       return { ageMs, decision: updated ? 'run-identified' : 'cooldown', dispatch }
     }
 
+    if (unresolved && !manifestAdvanced) {
+      if (misses < stalledAfterTicks) {
+        const result = await reconcile()
+        if (result.decision !== 'stalled') return result
+      }
+
+      const released = await release(cooldown)
+      if (!released) return outcome({ decision: 'cooldown' })
+      if (freshness.decision === 'fresh') return { ...freshness, dispatch }
+      cooldown = released
+      stalled = true
+      if (!/^"[^"]+"$/.test(cooldown.etag ?? '')) throw new TickFailure('invalid-cooldown-etag')
+    }
+
     stage = 'list-runs'
     // Check earlier lifecycle states first so a transition to queued or
     // in_progress can still be seen by a later query.
@@ -297,9 +320,9 @@ export async function runTick(env, now, request = fetch, context) {
           entries.some((entry) => entry?.status !== status)) {
         throw new TickFailure('invalid-run-list')
       }
-      if (count > 0) return { ageMs, decision: 'active-run', dispatch }
+      if (count > 0) return outcome({ decision: 'active-run' })
       if (/\brel\s*=\s*"?next\b/i.test(runs.headers.get('link') ?? '')) {
-        return { ageMs, decision: 'inconclusive', dispatch, stage, reason: 'incomplete-run-list' }
+        return outcome({ decision: 'inconclusive', stage, reason: 'incomplete-run-list' })
       }
     }
 
@@ -308,7 +331,7 @@ export async function runTick(env, now, request = fetch, context) {
     stage = 'cooldown-write'
     const attemptId = crypto.randomUUID()
     const claim = await bucket.writeReservation({ attemptAt: now, attemptId }, cooldown)
-    if (!claim) return { ageMs, decision: 'cooldown', dispatch }
+    if (!claim) return outcome({ decision: 'cooldown' })
 
     stage = 'dispatch'
     dispatch = 'failed'
@@ -320,16 +343,17 @@ export async function runTick(env, now, request = fetch, context) {
     dispatchStatus = response.status
     await discardBody(response)
     if (response.ok) {
-      return {
-        ageMs, decision: 'dispatch', dispatch: 'accepted', status: response.status,
-        ...(cooldown && !cleared && !manifestAdvanced ? { reason: 'cooldown-repaired' } : {}),
-      }
+      return outcome({
+        decision: 'dispatch', dispatch: 'accepted', status: response.status,
+        ...(cooldown && !stalled && !Number.isSafeInteger(record?.clearedAt) && !manifestAdvanced
+          ? { reason: 'cooldown-repaired' } : {}),
+      })
     }
 
     // An explicit rejection can retry next tick. A timeout or 5xx may have queued
     // a run, so leave the reservation for the next tick to reconcile.
     if (response.status < 500 && response.status !== 408) {
-      await release(claim, 'attempt-dead')
+      await release(claim)
     }
     stage = 'dispatch'
     throw new TickFailure('http-error', response.status)
@@ -350,14 +374,12 @@ export async function runTick(env, now, request = fetch, context) {
         }
       }
     }
-    return {
-      ageMs,
+    return outcome({
       decision: 'error',
-      dispatch,
       stage,
       reason,
       ...(status === undefined ? {} : { status }),
-    }
+    })
   }
 }
 

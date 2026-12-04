@@ -34,7 +34,7 @@ export function decideAlert(result, previous = {}, now, hold = {}) {
   let reason
   if (unknownFailure && gracePassed) reason = 'feed-state-unavailable'
   if (state.hardTicks >= 2) reason = 'manifest-too-old'
-  if (result.decision === 'stalled') reason = 'stalled'
+  if (result.decision === 'stalled' || result.stalled) reason = 'stalled'
   if (state.rejections >= 2) reason = 'dispatch-rejected'
   if (['manifest', 'cooldown-read', 'cooldown-write', 'cooldown-release'].includes(result.stage) && [401, 403].includes(result.status)) reason = 'r2-credentials-rejected'
   if (previous.workflowDisabled) reason = 'workflow-disabled'

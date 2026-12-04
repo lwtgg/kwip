@@ -20,6 +20,7 @@ for (const [label, result, previous, hold, action, reason] of [
   ['exact hard boundary', stale(45 * minute), { hardTicks: 1 }, {}, 'none'],
   ['hard counter resets', stale(44 * minute), { hardTicks: 1 }, {}, 'none'],
   ['stalled', stale(30 * minute, { decision: 'stalled' }), {}, {}, 'notify', 'stalled'],
+  ['stall recovery dispatch', stale(30 * minute, { decision: 'dispatch', dispatch: 'accepted', stalled: true }), {}, {}, 'notify', 'stalled'],
   ['grace inclusive', stale(15 * minute, { decision: 'stalled' }), {}, {}, 'none', 'stalled'],
   ['grace passed', stale(15 * minute + 1, { decision: 'stalled' }), {}, {}, 'notify', 'stalled'],
   ['hold', stale(60 * minute, { decision: 'stalled' }), {}, { paused: true }, 'none', 'stalled'],
