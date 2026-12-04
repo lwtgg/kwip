@@ -344,7 +344,7 @@ export async function runTick(env, now, request = fetch, context) {
     await discardBody(response)
     if (response.ok) {
       return outcome({
-        decision: 'dispatch', dispatch: 'accepted', status: response.status,
+        decision: stalled ? 'stalled-recovery' : 'dispatch', dispatch: 'accepted', status: response.status,
         ...(cooldown && !stalled && !Number.isSafeInteger(record?.clearedAt) && !manifestAdvanced
           ? { reason: 'cooldown-repaired' } : {}),
       })

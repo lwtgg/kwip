@@ -23,11 +23,16 @@ delayed results can appear. A confirmed active run resets the count. On the
 sixth unresolved lookup, the Worker conditionally releases the reservation
 and checks every active workflow status before claiming a fresh attempt. If
 the sixth lookup fails, the Worker records `decision: "stalled"` and recovers
-on the next stale tick. A recovery tick still triggers the stalled alert
-subject to the existing alert rules. An ETag conflict defers dispatch.
+on the next stale tick. An accepted recovery dispatch logs
+`decision: "stalled-recovery"` and `dispatch: "accepted"`. A failure after
+release logs `decision: "error"` with `stalled: true` and the failing stage.
+Match either decision `stalled` or `stalled-recovery`, or the field
+`stalled: true`, to find stall handling in the logs. Recovery ticks still
+trigger the stalled alert subject to the existing alert rules. An ETag
+conflict defers dispatch.
 
-The eighteen-subrequest ceiling in `wrangler.jsonc` covers the extra lookup
-and release on a stall recovery tick. A routine healthy tick reads the
+The ceiling in `wrangler.jsonc` is 18 subrequests on a stall recovery tick,
+with up to 12 for refresh and 6 for alerting. A routine healthy tick reads the
 manifest and alert state. Reconciliation before recovery uses at most four
 subrequests. A normal dispatch tick uses nine, with a tenth for the
 conditional release if GitHub explicitly rejects the dispatch.
@@ -155,8 +160,9 @@ conditional state write + close + state clear: six total including manifest,
 four extra beyond a normal healthy tick (five if a direct lookup is needed
 when search temporarily omits a known issue). An explicit dispatch rejection can
 still use ten refresh requests. A definitive issue-create rejection adds one
-conditional cleanup write to the five-call alert path, for a maximum of eighteen
-requests on a stall recovery tick. Other alert paths retain their five-extra ceiling.
+conditional cleanup write to the five-call alert path, bringing alerting to
+six requests and the stall recovery tick to eighteen in total. Other alert
+paths retain their five-extra ceiling.
 
 Rollout uses two fine-grained credentials scoped to `lwtgg/kwip`, plus an existing
 `feed-stale` label. `GITHUB_REFRESH_TOKEN` needs **Actions: Read and write** for

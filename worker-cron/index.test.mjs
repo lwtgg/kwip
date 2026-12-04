@@ -164,7 +164,7 @@ test('an accepted dispatch stays suppressed until the sixth missing-run lookup',
   }
   assert.equal(posts, 1)
   const result = await runTick(env, now + 30 * minute, http)
-  assert.equal(result.decision, 'dispatch')
+  assert.equal(result.decision, 'stalled-recovery')
   assert.equal(result.dispatch, 'accepted')
   assert.equal(result.stalled, true)
   assert.equal(posts, 2)
@@ -380,7 +380,7 @@ test('a legacy reservation is released on the sixth unresolved tick', async () =
   const http = fixture(manifest(), reservation({ until: now + 10 * minute, unresolvedTicks: 5 }),
     written(), ...idle(), written(), accepted())
   const result = await runTick(env, tick, http.fetch)
-  assert.equal(result.decision, 'dispatch')
+  assert.equal(result.decision, 'stalled-recovery')
   assert.equal(result.stalled, true)
   assert.deepEqual(await http.requests[2].json(), { clearedAt: tick })
 })
@@ -390,7 +390,7 @@ test('a capped reservation is released before claiming and dispatching a new att
   const http = fixture(Response.json({ listsVerifiedAt: timestamp(60) }), reservation(attempt),
     new Response(null, { headers: { ETag: '"released"' } }), ...idle(), written(), accepted())
   const result = await runTick(env, now, http.fetch)
-  assert.equal(result.decision, 'dispatch')
+  assert.equal(result.decision, 'stalled-recovery')
   assert.equal(result.dispatch, 'accepted')
   const [release, claim] = http.requests.filter((request) => request.method === 'PUT')
   assert.equal(release.headers.get('if-match'), '"claim"')
@@ -470,7 +470,9 @@ test('six GitHub timeouts mark reconciliation stalled and the seventh tick dispa
     }
     const tick = now + 35 * minute
     const retry = fixture(manifest(), reservation(state), written(), ...idle(), written(), accepted())
-    assert.equal((await runTick(env, tick, retry.fetch)).dispatch, 'accepted')
+    const result = await runTick(env, tick, retry.fetch)
+    assert.equal(result.decision, 'stalled-recovery')
+    assert.equal(result.dispatch, 'accepted')
     assert.deepEqual(await retry.requests[2].json(), { clearedAt: tick })
   }
 })
