@@ -42,19 +42,71 @@ def check_stacked_card(card):
     }"""), card.inner_text()
 
 
-def check_tablet_hero(page, hero):
-    for width in (768, 1024):
-        page.set_viewport_size({'width': width, 'height': 850})
-        art = hero.locator('.card-art')
-        info = hero.locator('.card-info')
-        assert art.bounding_box()['x'] < info.bounding_box()['x'], ('normal hero columns', width)
-        page.evaluate("document.documentElement.style.setProperty('font-size', '200%', 'important')")
-        fits = page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        print(width, '200% live hero', page.evaluate('document.documentElement.scrollWidth'), 'PASS' if fits else 'OVERFLOW', flush=True)
-        assert fits, ('tablet overflow', width)
-        assert art.bounding_box()['y'] < info.bounding_box()['y'], ('enlarged hero stacks', width)
-        check_time(hero)
-        page.evaluate("document.documentElement.style.removeProperty('font-size')")
+def check_event_rail(rail, label, expected_width=None):
+    widths = rail.evaluate("""el => ({
+      scrollport: el.clientWidth,
+      cards: [...new Set([...el.querySelectorAll('.event-card')].map(card => card.getBoundingClientRect().width))],
+    })""")
+    print(label, 'rail dimensions', widths, flush=True)
+    assert widths['cards'] and max(widths['cards']) <= widths['scrollport'], (label, widths)
+    if expected_width is not None:
+        assert widths['cards'] == [expected_width], (label, widths)
+
+    navigation = rail.evaluate("""el => {
+      const left = el.getBoundingClientRect().left + el.clientLeft;
+      const right = left + el.clientWidth;
+      const cards = el.querySelectorAll('.event-card');
+      const fits = card => {
+        const rect = card.getBoundingClientRect();
+        return rect.left >= left - 1 && rect.right <= right + 1;
+      };
+      el.scrollLeft = 0;
+      const firstFits = fits(cards[0]);
+      const lastWasHidden = !fits(cards[cards.length - 1]);
+      el.scrollLeft = el.scrollWidth;
+      const moved = getComputedStyle(el).overflowX === 'auto' && el.scrollLeft > 0;
+      const lastFits = fits(cards[cards.length - 1]);
+      el.scrollLeft = 0;
+      return {firstFits, lastWasHidden, moved, lastFits};
+    }""")
+    assert all(navigation.values()), (label, navigation)
+
+
+def check_tablet_hero(page, hero, label):
+    art = hero.locator('.card-art')
+    info = hero.locator('.card-info')
+    assert art.bounding_box()['x'] < info.bounding_box()['x'], (label, 'normal hero columns')
+    page.evaluate("document.documentElement.style.setProperty('font-size', '200%', 'important')")
+    width = page.evaluate('document.documentElement.scrollWidth')
+    assert width <= page.evaluate('document.documentElement.clientWidth'), (label, 'tablet overflow', width)
+    assert art.bounding_box()['y'] < info.bounding_box()['y'], (label, 'enlarged hero stacks')
+    check_time(hero)
+    print(label, 'live hero has columns at 100% and stacks at 200%', flush=True)
+    page.evaluate("document.documentElement.style.removeProperty('font-size')")
+
+
+def check_hero_with_scrollbar_space(page, hero, engine):
+    page.set_viewport_size({'width': 768, 'height': 850})
+    scrollbar = page.add_style_tag(content='''
+      html { overflow-y: scroll; }
+      html::-webkit-scrollbar { width: 17px; }
+    ''')
+    # Give the viewport time to update after changing the root scrollbar.
+    reserved = page.evaluate('''() => new Promise(resolve => requestAnimationFrame(() =>
+      requestAnimationFrame(() => resolve(innerWidth - document.documentElement.clientWidth))))''')
+    source = 'classic scrollbar (CSS width requested)'
+    simulated = None
+    if not reserved:
+        # Overlay scrollbars leave the viewport width intact. Narrow the page content
+        # without changing the viewport media query used by the hero.
+        simulated = page.add_style_tag(content='body { margin-right: 17px; }')
+        reserved = page.evaluate('document.documentElement.clientWidth - document.body.getBoundingClientRect().right')
+        assert reserved == 17, (engine, 'simulated scrollbar space', reserved)
+        source = 'simulated scrollbar space'
+    check_tablet_hero(page, hero, f'{engine} 768px with {reserved}px {source}')
+    if simulated is not None:
+        simulated.evaluate('el => el.remove()')
+    scrollbar.evaluate('el => el.remove()')
 
 
 def check(browser, engine, origin):
@@ -94,23 +146,35 @@ def check(browser, engine, origin):
                     base, separator, query = path.partition('?')
                     nav = page.get_by_role('navigation', name='Event status filter')
                     expect(nav.locator('[aria-current="page"]')).to_have_text(status_filters[separator + query])
+                    # Use keyboard modality for each programmatically focused link.
+                    page.keyboard.press('Tab')
                     for suffix, label in status_filters.items():
                         link = nav.get_by_role('link', name=label)
                         expect(link).to_have_attribute('href', base + suffix)
                         box = link.bounding_box()
                         assert min(box['width'], box['height']) >= 44
-                    page.keyboard.press('Tab')
-                    link.focus()
-                    expect(link).to_have_css('outline-style', 'solid')
+                        link.focus()
+                        expect(link).to_be_focused()
+                        expect(link).to_have_css('outline-style', 'solid')
 
     with browser.new_context(viewport={'width': 1280, 'height': 850}) as context:
         context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
         page = context.new_page()
         goto_hydrated(page, origin + '/')
-        check_scroller(page.locator('.rail-track').filter(has=page.locator('[href$="/long-name"]')))
+        rail = page.locator('.rail-track').filter(has=page.locator('[href$="/long-name"]'))
+        check_event_rail(rail, f'{engine} 1280px at 100%', expected_width=480)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        print(engine, 'desktop event rail scrolls within the page', flush=True)
-        check_tablet_hero(page, page.locator('.card-hero[href$="/live"]'))
+        hero = page.locator('.card-hero[href$="/live"]')
+        check_hero_with_scrollbar_space(page, hero, engine)
+        for width in (768, 1024):
+            page.set_viewport_size({'width': width, 'height': 850})
+            label = f'{engine} {width}px'
+            check_tablet_hero(page, hero, label)
+            check_event_rail(rail, f'{label} at 100%', expected_width=480)
+            page.evaluate("document.documentElement.style.setProperty('font-size', '200%', 'important')")
+            expect(page.locator('html')).to_have_css('font-size', '32px')
+            check_event_rail(rail, f'{label} at 200%')
+            page.evaluate("document.documentElement.style.removeProperty('font-size')")
 
     assert not overflows, (engine, 'document widths over 320 CSS px at 200% root text', overflows)
 
@@ -131,7 +195,8 @@ def main():
             asset.write_text(json.dumps(listing))
             failures = []
             for engine in ('chromium', 'webkit'):
-                with getattr(pw, engine).launch() as browser:
+                options = {'ignore_default_args': ['--hide-scrollbars']} if engine == 'chromium' else {}
+                with getattr(pw, engine).launch(**options) as browser:
                     try:
                         check(browser, engine, origin)
                     except AssertionError as error:

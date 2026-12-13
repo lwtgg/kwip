@@ -447,7 +447,7 @@
 @media (width >= 48rem) {
   .rail-track {
     grid-auto-flow: column;
-    grid-auto-columns: var(--spacing-rail-column);
+    grid-auto-columns: min(100%, var(--spacing-rail-column));
     grid-template-rows: var(--rail-rows, auto);
     column-gap: var(--rail-gap);
   }
