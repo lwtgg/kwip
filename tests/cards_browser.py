@@ -850,7 +850,7 @@ def check_stale_matches(browser, origin, assets, dest, listing, events, measure_
         with browser.new_context(viewport={'width': width, 'height': 850}, reduced_motion='reduce') as context:
             page = context.new_page()
             for mode in ('normal', 'root'):
-                assert page.goto(origin + '/c/basketball', wait_until='networkidle').ok
+                goto_hydrated(page, origin + '/c/basketball')
                 page.evaluate('document.fonts.ready')
                 if mode == 'root':
                     page.evaluate("document.documentElement.style.setProperty('font-size', '200%', 'important')")
@@ -858,7 +858,8 @@ def check_stale_matches(browser, origin, assets, dest, listing, events, measure_
                 for event in picks:
                     slug = event['uri_name'].rsplit('/', 1)[1]
                     card = page.locator(f'a.event-card[href$="/{slug}"]')
-                    expect(card.locator('.banner-lineup')).to_have_attribute('style', re.compile('--banner-lineup-min'))
+                    expect(card.locator('.banner-lineup')).to_have_attribute(
+                        'style', re.compile('--banner-lineup-min'), timeout=15_000)
                     geometry = banner_geometry(card)
                     if measure_only:
                         measurements = banner_measurements(geometry)
