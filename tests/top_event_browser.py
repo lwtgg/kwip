@@ -1,4 +1,7 @@
-"""Run against the default build: python tests/top_event_browser.py .output."""
+"""Run against the default build: python tests/top_event_browser.py .output.
+
+Use --score-layout-only to check the featured scores in Chromium and WebKit.
+"""
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -13,7 +16,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from cards_browser import assert_clean_banner, collect_render_errors, settle_fit
+from cards_browser import assert_clean_banner, banner_geometry, collect_render_errors, goto_hydrated, settle_fit
 from click_under_browser import CLS_OBSERVER, CLS_SCORE, worker
 
 ZLIVE = 'https://zlive.st/embed/TSN4?quality=high'
@@ -531,13 +534,103 @@ def check_match_states(browser, origin, listing, live, width):
     category['streams'] = [final, delayed, overrun, other]
 
 
+def check_score_layout(browser, origin, variant, event, screenshots):
+    with browser.new_context(viewport={'width': 1280, 'height': 850}) as context:
+        context.route('https://zlive.st/**', lambda route: route.fulfill(body=PROVIDER_DOC, content_type='text/html'))
+        page = context.new_page()
+        oracle = context.new_page()
+        goto_hydrated(page, origin)
+        featured = page.get_by_role('region', name='Featured event')
+        link = featured.get_by_role('link')
+        player = featured.locator('.hero-player')
+        has_player = variant == 'zlive'
+        expect(player).to_have_count(int(has_player))
+        columns = None
+        if has_player:
+            expect(player.locator('iframe')).to_be_visible()
+            # This build mounts the player below the banner. Exercise the same
+            # StreamCard in a half-width plate beside its player as well.
+            columns = page.add_style_tag(content='''
+              .hero-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; }
+              .hero-player { order: -1; }
+            ''')
+            assert player.bounding_box()['x'] < link.bounding_box()['x'], variant
+        page.evaluate('document.fonts.ready')
+        settle_fit(page)
+        if screenshots:
+            featured.screenshot(path=screenshots / f'{browser.browser_type.name}-{variant}.png')
+        assert_clean_banner(link, event, oracle, listing_row=False)
+        wide = banner_geometry(link)
+
+        if columns is not None:
+            columns.evaluate('style => style.remove()')
+        page.set_viewport_size({'width': 390, 'height': 850})
+        settle_fit(page)
+        if has_player:
+            assert player.bounding_box()['y'] > link.bounding_box()['y'], variant
+        assert_clean_banner(link, event, oracle, listing_row=False)
+        narrow = banner_geometry(link)
+
+        # Compare rendered text bounds with the middle track's edges. Each score
+        # should leave just the existing gutter when the wide layout pulls it inward.
+        def score_gaps(geometry):
+            away, home = (geometry['paint'][f'banner-{side}-score'] for side in ('away', 'home'))
+            middle = geometry['middle']
+            return middle['left'] - away['right'], home['left'] - middle['right']
+
+        gaps = score_gaps(wide)
+        middle_share = wide['middle']['width'] / wide['banner']['width']
+        print(f'{browser.browser_type.name} {variant} desktop: gaps {gaps}, '
+              f'gutter {wide["gutter"]:.2f}, middle {middle_share:.1%}', flush=True)
+        assert not wide['stacked'] and not wide['wideScoreDetail']
+        assert all(abs(gap - wide['gutter']) <= 1 for gap in gaps), (variant, gaps, wide['gutter'])
+        assert .14 <= middle_share <= .17, (variant, middle_share)
+        assert narrow['middle']['width'] / narrow['banner']['width'] > .30
+
+        # The event page uses the same hero scale with its own geometry.
+        page.set_viewport_size({'width': 1280, 'height': 850})
+        goto_hydrated(page, f'{origin}/live/{EVENT}')
+        detail = page.locator('.match-banner[data-scale="hero"]').locator('xpath=..')
+        expect(detail.locator('.banner-lineup')).to_have_attribute('style', re.compile('--banner-lineup-min'))
+        geometry = banner_geometry(detail)
+        assert geometry['middle']['width'] / geometry['banner']['width'] > .30
+        assert all(gap > geometry['gutter'] + 1 for gap in score_gaps(geometry))
+
+
+def run_score_layout(pw, directory, output, screenshots):
+    failures = []
+    for variant in ('no-embed-matched', 'zlive'):
+        listing, event = fixtures(output, variant)
+        event['match']['detail'] = 'Q1 8:00'
+        event['match']['away']['logo'] = '/icon-32.png'
+        event['match']['home']['logo'] = '/icon-48.png'
+        with provider(listing) as feed, worker(directory, f'score-layout-{variant}', output, '', False,
+                variables=lambda _: {'NUXT_PUBLIC_FEED_BASE': feed}) as origin:
+            for engine in ('chromium', 'webkit'):
+                with getattr(pw, engine).launch() as browser:
+                    try:
+                        check_score_layout(browser, origin, variant, event, screenshots)
+                    except AssertionError as error:
+                        failures.append((engine, variant, str(error)))
+    assert not failures, failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--below-fold-only', action='store_true', help='Run only the Play regression cases')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--below-fold-only', action='store_true', help='Run only the Play regression cases')
+    modes.add_argument('--score-layout-only', action='store_true', help='Run featured score geometry in Chromium and WebKit')
+    parser.add_argument('--screenshots', type=Path, help='Save desktop featured score screenshots')
     args = parser.parse_args()
     output = args.output.resolve()
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+        if not args.below_fold_only:
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+            run_score_layout(pw, Path(temp), output, args.screenshots)
+        if args.score_layout_only:
+            return
         with pw.chromium.launch() as browser:
             oracle = browser.new_page()
             variants = ('zlive', 'taifood', 'upcoming', 'save-data', 'upcoming-save-data', 'taifood-save-data',

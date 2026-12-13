@@ -773,19 +773,22 @@
 .banner-lineup[data-wide-detail]:not([data-stacked]) .banner-progress { grid-column: 2 / 5; }
 .banner-fit-text[data-mono] { font-family: ui-monospace, monospace; }
 
-/* Wide listing card: the middle columns narrow and each score hugs the detail, as in the mockup. */
+/* On wide listing and featured cards, the middle track narrows and each score hugs the detail. */
 @media (width >= 64rem) {
-  .match-banner[data-scale='listing'] {
+  .match-banner:is([data-scale='listing'], .card-hero > [data-scale='hero']:has(.banner-score-slot)) {
     --banner-status-width: 16%;
+
+    & .banner-lineup:not([data-stacked]) {
+      & .banner-score-slot { display: flex; }
+      & .banner-away-score { justify-content: flex-end; }
+      & .banner-fit-text.banner-score {
+        left: auto;
+        transform: scaleX(var(--banner-line-fit, var(--banner-score-compression)));
+      }
+      & .banner-away-score .banner-score { transform-origin: right center; }
+      & .banner-home-score .banner-score { transform-origin: left center; }
+    }
   }
-  .match-banner[data-scale='listing'] .banner-lineup:not([data-stacked]) .banner-score-slot { display: flex; }
-  .match-banner[data-scale='listing'] .banner-lineup:not([data-stacked]) .banner-away-score { justify-content: flex-end; }
-  .match-banner[data-scale='listing'] .banner-lineup:not([data-stacked]) .banner-fit-text.banner-score {
-    left: auto;
-    transform: scaleX(var(--banner-line-fit, var(--banner-score-compression)));
-  }
-  .match-banner[data-scale='listing'] .banner-lineup:not([data-stacked]) .banner-away-score .banner-score { transform-origin: right center; }
-  .match-banner[data-scale='listing'] .banner-lineup:not([data-stacked]) .banner-home-score .banner-score { transform-origin: left center; }
 }
 
 /* The timeline follows the audience and team names. */
