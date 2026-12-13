@@ -174,3 +174,24 @@ test('full-name strength beats a nearer short-name fixture for one competition',
   assert.equal(events[0].match, undefined)
   assert.ok(events[1].match)
 })
+
+test('optional match callback reports the selected provider IDs and league receipt time without stamping matches', async () => {
+  const event = item()
+  const skipped = competition({ id: 'other', date: '2026-11-25T20:00:00Z' })
+  const selected = competition({ id: 'stable' })
+  for (const board of [[skipped, selected], [selected, skipped], [competition()]]) {
+    const matches: any[] = []
+    const summary = await run([event], async () => response(board), {
+      now: () => 123_456, onMatch: (value: any) => matches.push(value),
+    })
+    assert.equal(summary.matched, 1)
+    assert.equal(matches.length, 1)
+    assert.equal(matches[0].item, event)
+    assert.equal(matches[0].match, event.match)
+    assert.equal(matches[0].providerEvent.id, '1')
+    assert.equal(matches[0].competition.id, board.length > 1 ? 'stable' : undefined)
+    assert.equal(matches[0].ref, 'espn:eng.1:1:' + (board.length > 1 ? 'stable' : '@0'))
+    assert.equal(matches[0].observedAt, 123_456)
+    assert.deepEqual(Object.keys(event.match), ['state', 'detail', 'away', 'home'])
+  }
+})
