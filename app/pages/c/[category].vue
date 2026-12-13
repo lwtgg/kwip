@@ -119,7 +119,7 @@ if (data.value && !matchedCategory.value) {
         </h1>
       </div>
 
-      <nav aria-label="Event status filter" class="inline-flex items-center gap-1 border-b border-border">
+      <nav aria-label="Event status filter" class="inline-flex max-w-full flex-wrap items-center gap-1 border-b border-border">
         <NuxtLink
           v-for="opt in filterOptions"
           :key="opt.value"

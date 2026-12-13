@@ -151,7 +151,7 @@ useSeoMeta({
 
 <template>
   <div class="mx-auto max-w-7xl space-y-(--section-gap) px-4 py-(--page-padding) sm:px-6">
-    <nav aria-label="Event status filter" class="inline-flex items-center gap-1 border-b border-border">
+    <nav aria-label="Event status filter" class="inline-flex max-w-full flex-wrap items-center gap-1 border-b border-border">
       <NuxtLink
         v-for="opt in filterOptions"
         :key="opt.value"
@@ -207,7 +207,7 @@ useSeoMeta({
 
       <template v-else>
         <!-- Hero -->
-        <section v-if="heroStream" aria-label="Featured event">
+        <section v-if="heroStream" aria-label="Featured event" class="@container/featured-event">
           <StreamCard :stream="heroStream" :now="nowSeconds" :captured-at="listCapture" :stale="isStale" :hero-embed="heroEmbed || undefined"
             :hero-live="heroLive" hero scale="hero" heading-level="h1" />
         </section>
