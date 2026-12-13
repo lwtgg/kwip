@@ -32,12 +32,32 @@ jobs:
       - name: Install the cron project
         working-directory: worker-cron
         run: pnpm install --frozen-lockfile --ignore-workspace
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Install Playwright and browsers
+        run: |
+          python -m pip install playwright==1.66.0
+          python -m playwright install --with-deps chromium webkit
       # `bash -e` does not inherit the pipeline's status: without pipefail a red suite still
       # concludes green, which happened on PR #13.
       - name: Verify
         run: |
           set -o pipefail
-          { pnpm verify && pnpm test:worker && pnpm test:node-preset; } 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          {
+            set -x
+            # The browser harnesses serve the Cloudflare output via Wrangler dev.
+            # Run them before the node-preset build replaces .output.
+            pnpm verify &&
+              pnpm test:worker &&
+              python -u tests/top_event_browser.py .output --below-fold-only --engine chromium &&
+              python -u tests/top_event_browser.py .output --below-fold-only --engine webkit &&
+              python -u tests/live_score_browser.py .output --browser chromium &&
+              python -u tests/live_score_browser.py .output --browser webkit &&
+              python -u tests/top_event_browser.py .output --score-layout-only &&
+              python -u tests/listing_reflow_browser.py .output &&
+              pnpm test:node-preset
+          } 2>&1 | tee "$RUNNER_TEMP/verify.log"
       - name: Upload verify log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
