@@ -399,8 +399,16 @@
   padding: var(--hero-pad);
 }
 @media (width >= 48rem) {
-  .card-hero { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
-  .card-hero .card-art { aspect-ratio: auto; min-height: var(--spacing-feature-art); }
+  /* Keep enough width for the detail panel and its time at the current text size. */
+  @container featured-event (width >= 43rem) {
+    .card-hero:not(.card-matched) {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    }
+    .card-hero:not(.card-matched) .card-art {
+      aspect-ratio: auto;
+      min-height: var(--spacing-feature-art);
+    }
+  }
 }
 
 /* Below md: one name line and one quiet line beside a two-line lane. The date caption
@@ -439,9 +447,50 @@
 @media (width >= 48rem) {
   .rail-track {
     grid-auto-flow: column;
-    grid-auto-columns: var(--spacing-rail-column);
+    grid-auto-columns: min(100%, var(--spacing-rail-column));
     grid-template-rows: var(--rail-rows, auto);
     column-gap: var(--rail-gap);
+  }
+}
+
+.row-grid,
+.row-list,
+.rail-track,
+.card-hero:not(.card-matched) {
+  container: event-listing / inline-size;
+}
+
+/* When text and spacing leave too little room beside the time, give it a full row. */
+@container event-listing (width < 16rem) {
+  .card-row:not(.card-matched) {
+    grid-template-columns: var(--card-plate) minmax(0, 1fr);
+    grid-template-rows: repeat(4, auto);
+    grid-template-areas:
+      "plate label"
+      "name name"
+      "meta meta"
+      "lane lane";
+  }
+  .card-row:not(.card-matched) .card-name {
+    display: block;
+    overflow: visible;
+  }
+  .card-hero:not(.card-matched) .card-info {
+    --row-pad-inline: var(--row-pad-inline-narrow);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: "label" "name" "meta" "lane";
+    padding-inline: var(--row-pad-inline);
+  }
+  :is(.card-row, .card-hero):not(.card-matched) .card-lane {
+    margin-block-start: var(--spacing-2);
+  }
+  :is(.card-row, .card-hero):not(.card-matched) :is(.card-category, .card-meta) {
+    height: auto;
+  }
+  :is(.card-row, .card-hero):not(.card-matched) :is(.card-category, .card-meta) > * {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
