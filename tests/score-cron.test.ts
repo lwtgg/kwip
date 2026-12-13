@@ -36,9 +36,9 @@ class Bucket {
     return object && JSON.parse(object.bytes.toString())
   }
 
-  listing(items: any[]) {
+  listing(items: any[], category: Record<string, unknown> = {}) {
     const other = Buffer.from('{"success":true,"vods":[]}')
-    const listing = Buffer.from(JSON.stringify({ success: true, streams: [{ category: 'Sports', streams: items }] }))
+    const listing = Buffer.from(JSON.stringify({ success: true, streams: [{ category: 'Sports', ...category, streams: items }] }))
     this.seed(payload, Buffer.concat([other, listing]))
     this.seed(current, JSON.stringify({
       schema: 1, commitId: commit, payloadKey: payload, size: other.length + listing.length,
@@ -109,7 +109,7 @@ test('reads only the streams range and collects early kickoff, score corrections
     const state = index === 3 ? 'post' : 'in'
     const metrics = await run(bucket, scheduledTime, async (url: string, options: RequestInit) => {
       assert.equal(url, 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard')
-      assert.equal(options.redirect, 'error')
+      assert.equal(options.redirect, 'manual')
       return board(event(score, state))
     })
     const value = bucket.json(live)
@@ -176,26 +176,59 @@ test('a bounded still-live fixture is polled and an expired final drops without 
   assert.deepEqual(bucket.json(live).completed, {})
 })
 
+test('matches legacy timing aliases and category defaults while respecting explicit listing fields', async () => {
+  const bucket = new Bucket()
+  const legacy = item({ starts_at: null, ends_at: undefined, always_live: undefined,
+    start_timestamp: String(kickoff / 1000), end_timestamp: String(kickoff / 1000 + 7200) })
+  bucket.listing([
+    legacy,
+    { ...legacy, id: 2, uri_name: 'channel', always_live: '1', tag: 'NFL' },
+    { ...legacy, id: 3, uri_name: 'upcoming', starts_at: kickoff / 1000 + 3600, tag: 'NBA' },
+    { ...legacy, id: 4, uri_name: 'ended', ends_at: kickoff / 1000 - 2400,
+      start_timestamp: kickoff / 1000 - 7200, tag: 'NHL' },
+  ], { always_live: '0' })
+  const metrics = await run(bucket, kickoff)
+  assert.equal(metrics.eligible, 3)
+  assert.equal(metrics.targets, 1)
+  assert.deepEqual(metrics.leagues.map(({ tag }) => tag), ['Premier League'])
+  assert.equal(bucket.json(live).events[path].startsAt, kickoff / 1000)
+
+  const channels = new Bucket()
+  channels.listing([legacy], { always_live: '1' })
+  assert.equal((await run(channels, kickoff, async () => assert.fail('unexpected upstream call'))).status, 'idle')
+  channels.listing([{ ...legacy, always_live: '0' }], { always_live: '1' })
+  assert.equal((await run(channels, kickoff)).status, 'published')
+  assert.equal(channels.json(live).events[path].startsAt, kickoff / 1000)
+})
+
 test('outages and incomplete scoreboards preserve the original observation for a bounded age and identity', async () => {
   const bucket = new Bucket()
   bucket.listing([item()])
   await run(bucket, kickoff)
   const entry = bucket.json(live).events[path]
-  for (const [index, failing] of [
-    async () => new Response(null, { status: 503 }),
-    async () => { throw new Error('offline') },
-    async () => new Response('{'),
-    async () => new Response(null, { status: 302, headers: { location: 'https://example.com/' } }),
-    async () => board(),
-    async () => board(event(NaN)),
-    async () => {
+  const transport = { failure: 'transport', errorType: 'TypeError' }
+  const invalidBody = { status: 200, failure: 'invalid-body' }
+  const ok = { status: 200, ok: true, day: '2026-11-24' }
+  const cases: [() => Promise<Response>, object][] = [
+    [async () => new Response(null, { status: 503 }), { status: 503, failure: 'http' }],
+    [async () => { throw new TypeError('private transport details') }, transport],
+    [async () => new Response(new ReadableStream({ start: controller => controller.error(new TypeError('private transport details')) })),
+      { ...transport, status: 200 }],
+    [async () => new Response('private malformed response'), invalidBody],
+    [async () => Response.json({ events: {} }), invalidBody],
+    [async () => new Response(null, { status: 302, headers: { location: 'https://example.com/private' } }),
+      { status: 302, failure: 'http' }],
+    [async () => board(), ok],
+    [async () => board(event(NaN)), ok],
+    [async () => {
       const game = event()
       return board({ ...game, competitions: [{ ...game.competitions[0], date: { toString: null } }] })
-    },
-    async () => new Response(new Uint8Array(2 * 1024 ** 2 + 1)),
-  ].entries()) {
+    }, ok],
+    [async () => new Response(new Uint8Array(2 * 1024 ** 2 + 1)), invalidBody],
+  ]
+  for (const [index, [failing, expected]] of cases.entries()) {
     const metrics = await run(bucket, kickoff + (index + 1) * minute, failing)
-    assert.equal(metrics.leagues.length, 1)
+    assert.deepEqual(metrics.leagues, [{ tag: 'Premier League', durationMs: 0, ...expected }])
     assert.deepEqual(bucket.json(live).events[path], entry)
   }
   await run(bucket, kickoff + 15 * minute, async () => board())
@@ -257,6 +290,7 @@ test('provider timeout leaves time to publish the prior observation, with no ups
     })
   }, { budgetMs: 200 })
   assert.equal(result.status, 'published')
+  assert.deepEqual(result.leagues, [{ tag: 'Premier League', failure: 'deadline', durationMs: 0 }])
   assert.equal(bucket.json(live).events[path].observedAt, observedAt)
   assert.equal(calls, 1)
 })

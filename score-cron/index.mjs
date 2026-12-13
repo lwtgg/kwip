@@ -17,14 +17,16 @@ const leagueByURL = new Map(Object.entries(leaguePaths).map(([tag, path]) =>
   [`https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard`, tag]))
 
 /**
- * @typedef {{tag: string, status: number | string, durationMs?: number, failure?: string, day?: string, ok?: boolean}} LeagueMetric
+ * @typedef {{tag: string, status?: number, durationMs?: number, failure?: string, errorType?: string, day?: string, ok?: boolean}} LeagueMetric
  * @typedef {{type: string, seq: number, scheduledTime: number, startedAt: number, startDelayMs: number,
- * leagues: LeagueMetric[], r2Reads: number, r2Writes: number, status?: string, basis?: string, targets?: number,
+ * leagues: LeagueMetric[], r2Reads: number, r2Writes: number, status?: string, basis?: string, eligible?: number, targets?: number,
  * matched?: number, observed?: number, events?: number, bytes?: number, durationMs?: number, subrequests?: number}} TickMetrics
  */
 
+class InvalidBodyError extends Error {}
+
 async function boundedBytes(body, limit, signal) {
-  if (!body) throw new Error('missing-body')
+  if (!body) throw new InvalidBodyError('missing-body')
   const reader = body.getReader()
   const chunks = []
   let size = 0
@@ -34,7 +36,7 @@ async function boundedBytes(body, limit, signal) {
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > limit) throw new Error('oversized-body')
+      if (size > limit) throw new InvalidBodyError('oversized-body')
       chunks.push(value)
     }
   } catch (error) {
@@ -92,7 +94,7 @@ function snapshotReader(bucket, signal) {
         return bytes.buffer
       },
     }
-  } })
+  } }, { streamTimingAliases: true })
 }
 
 function fixtureId(value) {
@@ -103,24 +105,29 @@ function fixtureId(value) {
 
 function fixturesFrom(listing, now) {
   const fixtures = new Map()
+  const eligible = new Set()
   const seconds = now / 1000
   for (const category of listing.streams) {
     for (const item of category.streams) {
       const path = feedDetailPath('streams', item.uri_name)
       const id = fixtureId(item.id)
-      const startsAt = Number(item.starts_at)
-      const endsAt = Number(item.ends_at)
+      const startsAt = Number(item.starts_at ?? item.start_timestamp)
+      const endsAt = Number(item.ends_at ?? item.end_timestamp)
+      const alwaysLive = item.always_live ?? category.always_live
+      const normalized = { ...item, starts_at: startsAt,
+        always_live: alwaysLive !== null && typeof alwaysLive === 'object' ? NaN : Number(alwaysLive) }
       if (!path || id === undefined || !Number.isSafeInteger(startsAt) || startsAt <= 0 ||
-          !Number.isSafeInteger(endsAt) || endsAt < startsAt || !scoreboardEligible(item) ||
-          seconds < startsAt - targetMargin) continue
+          !Number.isSafeInteger(endsAt) || endsAt < startsAt || !scoreboardEligible(normalized)) continue
+      eligible.add(path)
+      if (seconds < startsAt - targetMargin) continue
       const inWindow = seconds <= endsAt + targetMargin
       const stillLive = item.match?.state === 'in' && seconds <= startsAt + stillLiveWindow
       if (inWindow || stillLive) {
-        if (!fixtures.has(path)) fixtures.set(path, { item: { ...item }, path, id, startsAt })
+        if (!fixtures.has(path)) fixtures.set(path, { item: normalized, path, id, startsAt })
       }
     }
   }
-  return fixtures
+  return { fixtures, eligible: eligible.size }
 }
 
 function validSide(side) {
@@ -197,8 +204,9 @@ async function collect(bucket, fetcher, now, signal, deadline, metrics) {
   const { payloads } = await reader.read(['streams'])
   const listing = payloads.get('streams')?.payload
   if (!listing) throw new Error('missing-streams-range')
-  const fixtures = fixturesFrom(listing, startedAt)
+  const { fixtures, eligible } = fixturesFrom(listing, startedAt)
   metrics.basis = generation.commitId
+  metrics.eligible = eligible
 
   metrics.status = 'storage'
   let previous = await readStored(bucket, liveKey, liveLimit, signal)
@@ -234,25 +242,34 @@ async function collect(bucket, fetcher, now, signal, deadline, metrics) {
       if (!tag || Math.floor(now() / minute) !== seq) throw new Error('invalid-score-request')
       const start = now()
       /** @type {LeagueMetric} */
-      const metric = { tag, status: 'network' }
+      const metric = { tag }
       metrics.leagues.push(metric)
+      const requestSignal = AbortSignal.any([signal, options.signal])
+      let failure = 'transport'
       try {
-        const requestSignal = AbortSignal.any([signal, options.signal])
-        const response = await fetcher(url, { redirect: 'error', signal: requestSignal })
+        const response = await fetcher(url, { redirect: 'manual', signal: requestSignal })
         metric.status = response.status
-        if (response.status !== 200) return response
-        try {
-          const payload = JSON.parse(decoder.decode(await boundedBytes(response.body, inputLimit, requestSignal)))
-          if (!Array.isArray(payload?.events)) throw new Error('invalid-scoreboard')
-          if (typeof payload.day?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.day.date)) {
-            metric.day = payload.day.date
-          }
-          metric.ok = true
-          return { status: 200, json: async () => payload }
-        } catch (error) {
-          metric.failure = requestSignal.aborted ? 'timeout' : 'invalid-body'
-          throw error
+        if (response.status !== 200) {
+          metric.failure = 'http'
+          void response.body?.cancel().catch(() => {})
+          return { status: response.status }
         }
+        const bytes = await boundedBytes(response.body, inputLimit, requestSignal)
+        requestSignal.throwIfAborted()
+        failure = 'invalid-body'
+        const payload = JSON.parse(decoder.decode(bytes))
+        if (!Array.isArray(payload?.events)) throw new InvalidBodyError('invalid-scoreboard')
+        if (typeof payload.day?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.day.date)) {
+          metric.day = payload.day.date
+        }
+        metric.ok = true
+        return { status: 200, json: async () => payload }
+      } catch (error) {
+        metric.failure = requestSignal.aborted ? 'deadline' : error instanceof InvalidBodyError ? 'invalid-body' : failure
+        if (metric.failure === 'transport') {
+          metric.errorType = error instanceof TypeError ? 'TypeError' : error instanceof Error ? 'Error' : 'Other'
+        }
+        throw error
       } finally {
         metric.durationMs = now() - start
       }
@@ -330,6 +347,12 @@ export async function tick({ bucket, scheduledTime, fetcher = fetch, now = Date.
     }
   }
   metrics.durationMs = now() - startedAt
+  if (metrics.status === 'deadline') {
+    for (const metric of metrics.leagues) {
+      if (metric.durationMs !== undefined) continue
+      metric.failure = 'deadline'
+    }
+  }
   metrics.subrequests = metrics.r2Reads + metrics.r2Writes + metrics.leagues.length
   log(JSON.stringify(metrics))
   return metrics

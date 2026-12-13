@@ -82,6 +82,24 @@ test('shares a single manifest and resolves the validated byte ranges', async ()
   assert.deepEqual(calls, ['current.json', first.payloadKey, first.payloadKey])
 })
 
+test('collector timing aliases stay opt-in even when the streams range is cached', async () => {
+  const timing = { start_timestamp: 100, end_timestamp: 200 }
+  const { bucket } = fixture(false, detail, false, 'sport/example', true, {
+    success: true, streams: [{ category: 'Sports', streams: [{ ...channels.streams[0]!.streams[0], ...timing }] }],
+  })
+  async function firstCard(reader: ReturnType<typeof createSnapshotReader>) {
+    const result = await reader.read(['streams'])
+    const streams = result.payloads.get('streams')!.payload.streams as { streams: object[] }[]
+    return streams[0]!.streams[0]!
+  }
+  const website = createSnapshotReader(bucket)
+  const expected = await firstCard(website)
+  assert.equal('start_timestamp' in expected, false)
+  assert.equal('end_timestamp' in expected, false)
+  assert.deepEqual(await firstCard(createSnapshotReader(bucket, { streamTimingAliases: true })), { ...expected, ...timing })
+  assert.deepEqual(await firstCard(website), expected)
+})
+
 test('reads optional health only for the selected generation', async () => {
   const health = {
     'example.com/player': { embedOk: false, manifestOk: false, sequence: 'unknown', checkedAt: time, error: 'embed-404' },

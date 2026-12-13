@@ -22,9 +22,9 @@ pnpm exec wrangler tail kwip-score-cron-preview --config score-cron/wrangler.jso
 
 Allow up to 15 minutes for the cron to propagate. Use the Worker’s persisted Logs and traces for the full 48 hours, including periods without an attached tail. Filter to Worker `kwip-score-cron-preview` and message type `score-tick`. Use the Workers invocation data for CPU time.
 
-- **Egress and request rate.** Count entries in `leagues` by `seq`, `tag` and HTTP `status`. On a matchday, require at least 99% HTTP 200, zero 403/429, at most one request per league and minute, and no more than 16 provider calls or 25 total subrequests per tick. Inspect `failure` and `ok` for 200s with unreadable bodies. Stop the preview if Worker egress is blocked.
+- **Egress and request rate.** Count entries in `leagues` by `seq`, `tag` and HTTP `status`. On a matchday, require at least 99% HTTP 200, zero 403/429, at most one request per league and minute, and no more than 16 provider calls or 25 total subrequests per tick. Compare `eligible` listing fixtures with `targets` after window and final-state filtering. Use `failure` to distinguish `http` rejections, `transport` errors, `invalid-body` responses and `deadline` cancellations. A transport failure has a fixed `errorType` such as `TypeError`. Stop the preview if Worker egress is blocked.
 - **Cron and CPU.** Use unique `seq` values from all `score-tick` logs including idle ticks. Count absent scheduled minutes after propagation, and compute p95 on `startDelayMs`. The thresholds are fewer than 1% missed, p95 start delay at most 10 seconds and p99 CPU at most 50 ms.
-- **Default scoreboard day.** Track `leagues[].day` and UTC `startedAt` for each league with fixtures active over the provider’s day change. Record the last old-day sample and the first new-day sample as a UTC interval. For a fixture missing before rollover, compare a single read of the same scoreboard with and without `?dates=YYYYMMDD` for its kickoff date. The preview collector uses the default day throughout.
+- **Default scoreboard day.** Track `leagues[].day` and UTC `startedAt` for daily boards with fixtures active over the provider’s day change. Record the last old-day sample and the first new-day sample as a UTC interval. The NFL scoreboard is weekly and omits `day`. For a fixture missing before rollover on a daily board, compare a single read of the same scoreboard with and without `?dates=YYYYMMDD` for its kickoff date. The preview collector uses the default provider query throughout.
 - **R2 output.** Read the preview object with `pnpm exec wrangler r2 object get kwip-feed-preview/scores/v1/live.json --remote --pipe`. Confirm `schema: 1`, rising minute sequences on writes, the current listing commit in `basis`, and `id`, `startsAt`, `ref` and millisecond `observedAt` for the fixture. After a failed league call, a held match must keep its earlier `observedAt`.
 
 ### Thirty-minute freshness probe
@@ -63,6 +63,16 @@ done | tee /tmp/kwip-score-freshness.ndjson
 
 For each new state or score on the independent board, find the first preview record carrying that value under the same ref. Subtract the first provider `providerAt` from that record’s `generatedAt` to measure collector lag. If the collector sees the value first, record that lead and the 10-second probe resolution. Report p50, p95, max, sample count and any changes never seen in R2. The stage-0 p95 threshold is 70 seconds. With zero usable changes, repeat on another fixture. Use `observedAt` to distinguish a new receipt from a carried observation.
 
-The coordinator can stop preview collection by setting the preview config’s cron list to `[]` and redeploying that Worker. All commands above target the preview config or preview bucket.
+## Recover a corrupt score object
+
+Repeated `storage-error` ticks can indicate that the collector cannot read or validate `scores/v1/lease.json` or `scores/v1/live.json`. Preserve the tick logs and download both preview objects as evidence before any repair.
+
+```sh
+score_evidence=$(mktemp -d)
+pnpm exec wrangler r2 object get kwip-feed-preview/scores/v1/lease.json --remote --file "$score_evidence/lease.json"
+pnpm exec wrangler r2 object get kwip-feed-preview/scores/v1/live.json --remote --file "$score_evidence/live.json"
+```
+
+Set the preview config’s cron list to `[]` and redeploy that Worker. Allow time for the change to propagate and confirm scheduled invocations and in-flight ticks have stopped before the preview owner intervenes. With the evidence saved, the owner can repair or remove only the confirmed corrupt score-owned object in `kwip-feed-preview`. Leave `current.json`, snapshot keys and the other score object in place, then restore the preview schedule and verify a fresh tick.
 
 [Cloudflare R2 conditional operations](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#conditional-operations) · [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)

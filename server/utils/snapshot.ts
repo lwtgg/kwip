@@ -138,7 +138,7 @@ type ParsedRange = ReturnType<typeof parseRange>
 const ranges = new Map<string, { etag: string; length: number; parsed: ParsedRange }>()
 let rangeBytes = 0
 
-function parseRange(path: string, text: string) {
+function parseRange(path: string, text: string, streamTimingAliases: boolean) {
   const payload = record(JSON.parse(text))
   if (payload.success !== true) return invalid()
   const ids = new Map<string, string>()
@@ -172,7 +172,7 @@ function parseRange(path: string, text: string) {
     }
   }
 
-  const compact = compactSnapshotPayload(path, payload as SnapshotPayload)
+  const compact = compactSnapshotPayload(path, payload as SnapshotPayload, streamTimingAliases)
   // The JSON can spell any token character with a Unicode escape.
   const hasHostToken = (text.includes('{host}') || text.includes('\\u')) && containsHostToken(compact)
   return { payload: compact, hasHostToken, ids, detail }
@@ -185,6 +185,7 @@ export function containsHostToken(value: unknown): boolean {
 
 const streamFields = ['id', 'name', 'tag', 'poster', 'blurhash', 'colors', 'uri_name', 'starts_at',
   'ends_at', 'always_live', 'category_name', 'viewers', 'match']
+const streamTimingFields = [...streamFields, 'start_timestamp', 'end_timestamp']
 const vodFields = ['id', 'name', 'tag', 'poster', 'blurhash', 'colors', 'uri_name', 'slug', 'added', 'event_date', 'views']
 function pick(value: Record<string, unknown>, keys: string[]) {
   const result: Record<string, unknown> = {}
@@ -202,11 +203,11 @@ function compactVod(item: unknown) {
   return { ...pick(vod, vodFields), uri_name: uri, ...(vod.slug !== undefined ? { slug: uri } : {}) }
 }
 
-export function compactSnapshotPayload(path: string, payload: SnapshotPayload): SnapshotPayload {
+export function compactSnapshotPayload(path: string, payload: SnapshotPayload, streamTimingAliases = false): SnapshotPayload {
   const envelope: SnapshotPayload = { success: true, ...pick(payload, ['timestamp']) }
   if (path === 'streams' || path === 'vods') {
     if (!Array.isArray(payload[path])) return invalid()
-    const fields = path === 'streams' ? streamFields : vodFields
+    const fields = path === 'vods' ? vodFields : streamTimingAliases ? streamTimingFields : streamFields
     envelope[path] = payload[path].map(entry => {
       const category = record(entry)
       const items = category[path]
@@ -231,7 +232,7 @@ export function compactSnapshotPayload(path: string, payload: SnapshotPayload): 
   return envelope
 }
 
-export function createSnapshotReader(bucket: SnapshotBucket) {
+export function createSnapshotReader(bucket: SnapshotBucket, { streamTimingAliases = false } = {}) {
   let manifest: Promise<ReturnType<typeof parseManifest>> | undefined
   const open = () => manifest ??= (async () => {
     const object = await bucket.get('current.json')
@@ -263,7 +264,8 @@ export function createSnapshotReader(bucket: SnapshotBucket) {
         return invalid()
       }
       etag = object.etag
-      const key = `${generation.payloadKey}:${range.offset}:${range.length}:${path}`
+      const includeTimingAliases = path === 'streams' && streamTimingAliases
+      const key = `${generation.payloadKey}:${range.offset}:${range.length}:${path}${includeTimingAliases ? ':timing' : ''}`
       const cached = ranges.get(key)
       if (cached?.etag === etag) {
         await object.body.cancel()
@@ -272,7 +274,7 @@ export function createSnapshotReader(bucket: SnapshotBucket) {
       }
       const bytes = await object.arrayBuffer()
       if (bytes.byteLength !== range.length) return invalid()
-      const parsed = parseRange(path, decoder.decode(bytes))
+      const parsed = parseRange(path, decoder.decode(bytes), includeTimingAliases)
       if (ranges.delete(key)) rangeBytes -= range.length
       while (rangeBytes + range.length > 4 * fileLimit || ranges.size >= 256) {
         const oldest = ranges.keys().next().value!
