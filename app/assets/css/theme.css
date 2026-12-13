@@ -400,7 +400,7 @@
 }
 @media (width >= 48rem) {
   /* Keep enough width for the detail panel and its time at the current text size. */
-  @container featured-event (width >= 44rem) {
+  @container featured-event (width >= 43rem) {
     .card-hero:not(.card-matched) {
       grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     }
