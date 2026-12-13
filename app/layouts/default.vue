@@ -41,29 +41,44 @@ const categories = computed(() => {
   return visible
 })
 
+const siteHeader = ref<HTMLElement>()
 const categoryNav = ref<HTMLElement>()
 const showMoreCategories = ref(false)
-let categoryNavObserver: ResizeObserver | undefined
+let headerObserver: ResizeObserver | undefined
 
 function updateCategoryOverflow() {
   const nav = categoryNav.value
   showMoreCategories.value = !!nav && nav.scrollWidth - nav.clientWidth - nav.scrollLeft > 1
 }
 
+function updateHeaderClearance() {
+  const header = siteHeader.value
+  if (!header) return
+  document.documentElement.style.setProperty('--header-height', `${header.getBoundingClientRect().height}px`)
+}
+
 watch(categories, updateCategoryOverflow, { flush: 'post' })
 onMounted(() => {
-  if (!categoryNav.value) return
-  categoryNavObserver = new ResizeObserver(updateCategoryOverflow)
-  categoryNavObserver.observe(categoryNav.value)
+  if (!siteHeader.value || !categoryNav.value) return
+  updateHeaderClearance()
   updateCategoryOverflow()
+  headerObserver = new ResizeObserver(() => {
+    updateHeaderClearance()
+    updateCategoryOverflow()
+  })
+  headerObserver.observe(siteHeader.value)
+  headerObserver.observe(categoryNav.value)
 })
-onBeforeUnmount(() => categoryNavObserver?.disconnect())
+onBeforeUnmount(() => {
+  headerObserver?.disconnect()
+  document.documentElement.style.removeProperty('--header-height')
+})
 </script>
 
 <template>
   <div class="flex min-h-(--shell-min-height) flex-col bg-bg text-fg">
-    <header class="sticky top-0 z-40 border-b border-border bg-bg/95 backdrop-blur-sm">
-      <div class="mx-auto grid max-w-7xl grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid-cols-[auto_minmax(0,1fr)_auto]">
+    <header ref="siteHeader" class="sticky top-0 z-40 border-b border-border bg-bg/95 backdrop-blur-sm">
+      <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:grid-cols-[auto_minmax(0,1fr)_auto]">
         <NuxtLink
           to="/"
           class="inline-flex shrink-0 items-center min-h-11 hover:opacity-90"
@@ -78,7 +93,7 @@ onBeforeUnmount(() => categoryNavObserver?.disconnect())
           >
         </NuxtLink>
 
-        <div class="flex items-center justify-self-end gap-2 md:col-start-3 md:row-start-1">
+        <div class="ms-auto flex min-w-0 max-w-full items-center gap-2 md:col-start-3 md:row-start-1">
           <NuxtLink
             to="/mirrors"
             aria-label="Mirror domains"
@@ -160,7 +175,7 @@ onBeforeUnmount(() => categoryNavObserver?.disconnect())
           </button>
         </div>
 
-        <div class="relative col-span-2 min-w-0 pr-6 md:col-span-1 md:col-start-2 md:row-start-1">
+        <div class="relative w-full min-w-0 pr-6 md:col-start-2 md:row-start-1">
           <nav
             ref="categoryNav"
             aria-label="Category jump bar"
