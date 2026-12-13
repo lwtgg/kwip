@@ -1,7 +1,8 @@
-"""Verify SSR/browser against an unmodified, read-only capture of a live R2 generation.
+"""Verify SSR and browser refresh against a read-only packed generation.
 
 python tests/generation_first_browser.py .output /path/to/capture
-Capture contains current.json and payload.bin; no credentials are read by this test.
+Use a local fixture or R2 capture containing current.json and payload.bin.
+No credentials are read by this test.
 """
 import argparse
 import json
@@ -20,6 +21,11 @@ def expand(values, index):
     if isinstance(value, dict):
         return {key: expand(values, ref) for key, ref in value.items()}
     if isinstance(value, list):
+        if value and value[0] == 'null':
+            # Devalue stores literal keys followed by references to their values.
+            return {value[i]: expand(values, value[i + 1]) for i in range(1, len(value), 2)}
+        if value and value[0] == 'Reactive':
+            return expand(values, value[1])
         return [expand(values, ref) for ref in value]
     return value
 
@@ -63,7 +69,7 @@ export default { fetch(request, env, ctx) {
         browser = pw.chromium.launch()
         with worker(directory, 'live-generation', wrapped, '', False,
                     variables=lambda origin: {'NUXT_PUBLIC_FEED_BASE': '/api/feed'}) as origin:
-            for width in (390, 1280):
+            for width in (320, 390, 1024, 1280):
                 with browser.new_context(viewport={'width': width, 'height': 850}, java_script_enabled=False) as context:
                     page = context.new_page()
                     response = page.goto(origin + '/live/' + uri)
