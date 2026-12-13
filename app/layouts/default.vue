@@ -45,6 +45,7 @@ const siteHeader = ref<HTMLElement>()
 const categoryNav = ref<HTMLElement>()
 const showMoreCategories = ref(false)
 let headerObserver: ResizeObserver | undefined
+let headerUpdateFrame: number | undefined
 
 function updateCategoryOverflow() {
   const nav = categoryNav.value
@@ -54,7 +55,21 @@ function updateCategoryOverflow() {
 function updateHeaderClearance() {
   const header = siteHeader.value
   if (!header) return
-  document.documentElement.style.setProperty('--header-height', `${header.getBoundingClientRect().height}px`)
+  const root = document.documentElement
+  const height = header.getBoundingClientRect().height
+  // Leave at least half the scrollport available for the page content.
+  root.toggleAttribute('data-header-scrolls', height > root.clientHeight / 2)
+  root.style.setProperty('--header-height', `${height}px`)
+}
+
+function scheduleHeaderUpdate() {
+  if (headerUpdateFrame !== undefined) return
+  // Apply positioning changes outside the ResizeObserver delivery.
+  headerUpdateFrame = requestAnimationFrame(() => {
+    headerUpdateFrame = undefined
+    updateHeaderClearance()
+    updateCategoryOverflow()
+  })
 }
 
 watch(categories, updateCategoryOverflow, { flush: 'post' })
@@ -62,22 +77,23 @@ onMounted(() => {
   if (!siteHeader.value || !categoryNav.value) return
   updateHeaderClearance()
   updateCategoryOverflow()
-  headerObserver = new ResizeObserver(() => {
-    updateHeaderClearance()
-    updateCategoryOverflow()
-  })
-  headerObserver.observe(siteHeader.value)
+  window.addEventListener('resize', scheduleHeaderUpdate)
+  headerObserver = new ResizeObserver(scheduleHeaderUpdate)
+  headerObserver.observe(siteHeader.value, { box: 'border-box' })
   headerObserver.observe(categoryNav.value)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', scheduleHeaderUpdate)
   headerObserver?.disconnect()
+  if (headerUpdateFrame !== undefined) cancelAnimationFrame(headerUpdateFrame)
   document.documentElement.style.removeProperty('--header-height')
+  document.documentElement.removeAttribute('data-header-scrolls')
 })
 </script>
 
 <template>
   <div class="flex min-h-(--shell-min-height) flex-col bg-bg text-fg">
-    <header ref="siteHeader" class="sticky top-0 z-40 border-b border-border bg-bg/95 backdrop-blur-sm">
+    <header ref="siteHeader" class="site-header top-0 z-40 border-b border-border bg-bg/95 backdrop-blur-sm">
       <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:grid-cols-[auto_minmax(0,1fr)_auto]">
         <NuxtLink
           to="/"

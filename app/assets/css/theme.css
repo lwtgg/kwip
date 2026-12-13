@@ -166,6 +166,15 @@
       --header-min-clearance: var(--header-row-clearance);
     }
   }
+
+  :root[data-header-scrolls] {
+    scroll-padding-top: var(--focus-scroll-gutter);
+  }
+
+  :root:not([data-header-scrolls]) .site-header {
+    position: sticky;
+  }
+
   :root.light,
   :root[data-theme="light"] { color-scheme: light; }
 

@@ -61,6 +61,7 @@ def assert_reverse_card_focus(page, header, tab_key):
     expect(cards).to_have_count(2)
     cards.nth(1).focus()
     page.evaluate('scrollTo(0, document.documentElement.scrollHeight)')
+    assert page.evaluate('scrollY') > 0 and header.bounding_box()['y'] == 0
     first = cards.first
     assert first.bounding_box()['y'] < 0
     page.keyboard.press(f'Shift+{tab_key}')
@@ -75,7 +76,8 @@ def assert_reverse_card_focus(page, header, tab_key):
 
 def check_header(browser, origin, width, text_scale, *, tab_key='Tab'):
     zoomed = text_scale == 200
-    with browser.new_context(viewport={'width': width, 'height': 580 if zoomed else 700}) as context:
+    height = 900 if zoomed else 700
+    with browser.new_context(viewport={'width': width, 'height': height}) as context:
         context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/')
                       else route.abort())
         page = context.new_page()
@@ -87,6 +89,7 @@ def check_header(browser, origin, width, text_scale, *, tab_key='Tab'):
             root.evaluate("el => { el.style.fontSize = '200%'; }")
             expect(root).to_have_css('font-size', '32px')
         header = page.get_by_role('banner')
+        expect(header).to_have_css('position', 'sticky')
         logo, mirror, theme_button, density, nav = assert_header_geometry(header, width, text_scale, 'dark', False)
         expect(mirror).to_have_attribute('href', '/mirrors')
         if zoomed:
@@ -103,6 +106,14 @@ def check_header(browser, origin, width, text_scale, *, tab_key='Tab'):
             expect(cue).to_have_count(0)
 
             assert_reverse_card_focus(page, header, tab_key)
+            page.set_viewport_size({'width': width, 'height': 400})
+            expect(header).to_have_css('position', 'static')
+            header.evaluate('el => scrollTo(0, el.offsetHeight + 1)')
+            expect(header).not_to_be_in_viewport()
+            page.set_viewport_size({'width': width, 'height': height})
+            expect(header).to_have_css('position', 'sticky')
+            assert page.evaluate('scrollY') > 0 and header.bounding_box()['y'] == 0
+
             page.evaluate('scrollTo(0, 0)')
             theme_button.click()
             density.click()

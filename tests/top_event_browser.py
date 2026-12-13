@@ -1,6 +1,7 @@
 """Run against the default build: python tests/top_event_browser.py .output.
 
 Use --score-layout-only to check the featured scores in Chromium and WebKit.
+Use --below-fold-only --engine webkit to run the Play cases in WebKit.
 """
 import argparse
 from contextlib import contextmanager
@@ -107,20 +108,28 @@ def refresh_feed(page):
     }''')
 
 
-def check_below_fold(page, box, frame, button, expected):
-    # Expose just the control while keeping the player below the viewport.
+def check_below_fold(page, box, frame, button, expected, *, keyboard):
+    # Expose just the control, allowing for pixel rounding at the viewport edge.
     button.evaluate('''button => {
       const bottom = button.getBoundingClientRect().bottom;
-      window.scrollBy(0, Math.max(0, bottom - innerHeight));
+      window.scrollBy(0, Math.max(0, Math.ceil(bottom - innerHeight) + 2));
     }''')
     expect(button).to_be_in_viewport(ratio=0.99)
     assert box.evaluate('box => box.getBoundingClientRect().top >= innerHeight')
     expect(frame).to_have_count(0)
     expect(button).to_have_accessible_name('Play')
-    button.click()
+    scroll_before = page.evaluate('scrollY')
+    if keyboard:
+        button.evaluate('button => button.focus({ preventScroll: true })')
+        page.keyboard.press('Enter')
+    else:
+        button.click()
     expect(frame).to_have_attribute('src', expected, timeout=4000)
     expect(box).to_be_in_viewport()
-    expect(button).to_be_focused()
+    assert page.evaluate('scrollY') > scroll_before
+    # WebKit on macOS does not give buttons focus on a pointer click.
+    if keyboard or page.context.browser.browser_type.name == 'chromium':
+        expect(button).to_be_focused()
     expect(button).to_have_accessible_name('Sound on')
     assert button.evaluate('''button => {
       const { x, y, width, height } = button.getBoundingClientRect();
@@ -145,6 +154,21 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
           Object.defineProperty(navigator, 'connection', {value: new EventTarget()});
           navigator.connection.saveData = SAVE_DATA;
         })();'''.replace('SAVE_DATA', str(variant.endswith('save-data')).lower()))
+        if root_text and below_fold:
+            # Start at the enlarged text size before the score banner fits its text.
+            context.add_init_script('''(() => {
+              const enlargeText = () => { document.documentElement.style.fontSize = '200%'; };
+              if (document.documentElement) {
+                enlargeText();
+              } else {
+                const observer = new MutationObserver(() => {
+                  if (!document.documentElement) return;
+                  observer.disconnect();
+                  enlargeText();
+                });
+                observer.observe(document, {childList: true});
+              }
+            })();''')
         feed_requests = []
         player_requests = []
         ad_requests = []
@@ -181,7 +205,8 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
         assert feed_requests == [feed + '/streams'], feed_requests
         if root_text:
             root = page.locator('html')
-            root.evaluate("element => { element.style.fontSize = '200%'; }")
+            if not below_fold:
+                root.evaluate("element => { element.style.fontSize = '200%'; }")
             expect(root).to_have_css('font-size', '32px')
         hero = page.get_by_role('region', name='Featured event')
         card = hero.locator('.hero-card')
@@ -208,7 +233,7 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
         page.evaluate('document.fonts.ready')
         settle_fit(page)
         if root_text:
-            # The test changes the root size after navigation. Measure from the settled 200% layout.
+            # Measure from the settled 200% layout.
             page.evaluate('layoutShifts.length = 0')
         before = box.bounding_box()
         plate = hero.locator('.hero-plate')
@@ -243,7 +268,11 @@ def check(browser, oracle, origin, feed, listing, event, width, variant, root_te
         if below_fold:
             if variant == 'stale':
                 expect(hero.locator('.hero-footer').locator('[aria-hidden=true]')).to_have_count(0)
-            check_below_fold(page, box, frame, button, ZLIVE + '&muted=1')
+            check_below_fold(page, box, frame, button, ZLIVE + '&muted=1', keyboard=held)
+            if not root_text:
+                header = page.get_by_role('banner')
+                expect(header).to_have_css('position', 'sticky')
+                assert header.bounding_box()['y'] == 0
             assert not errors, errors
             print(f"{width}×{height} {variant} at {200 if root_text else 100}%: Play scrolled into view and mounted muted",
                   flush=True)
@@ -621,8 +650,12 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--below-fold-only', action='store_true', help='Run only the Play regression cases')
     modes.add_argument('--score-layout-only', action='store_true', help='Run featured score geometry in Chromium and WebKit')
+    parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium',
+                        help='Browser to use with --below-fold-only')
     parser.add_argument('--screenshots', type=Path, help='Save desktop featured score screenshots')
     args = parser.parse_args()
+    if args.engine != 'chromium' and not args.below_fold_only:
+        parser.error('--engine webkit requires --below-fold-only')
     output = args.output.resolve()
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         if not args.below_fold_only:
@@ -631,7 +664,7 @@ def main():
             run_score_layout(pw, Path(temp), output, args.screenshots)
         if args.score_layout_only:
             return
-        with pw.chromium.launch() as browser:
+        with getattr(pw, args.engine).launch() as browser:
             oracle = browser.new_page()
             variants = ('zlive', 'taifood', 'upcoming', 'save-data', 'upcoming-save-data', 'taifood-save-data',
                         'no-embed-matched', 'no-embed-unmatched', 'zlive-http', 'zlive-443', 'stale')
@@ -658,6 +691,10 @@ def main():
                             for width in (320, 390):
                                 check(browser, oracle, origin, feed, listing, event, width, variant,
                                       root_text=True, height=1300)
+                    if variant in ('zlive', 'save-data'):
+                        for width, height in ((667, 375), (740, 360)):
+                            check(browser, oracle, origin, feed, listing, event, width, variant,
+                                  root_text=True, height=height, below_fold=True)
                     if variant in ('zlive', 'save-data', 'stale'):
                         widths = (1024, 1280) if variant == 'stale' else (320, 390)
                         for width in widths:
