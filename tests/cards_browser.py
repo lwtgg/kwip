@@ -1582,40 +1582,40 @@ def check_fixture_ink(pw, origin, assets, fixture, centre_rows):
         browser = getattr(pw, engine).launch()
         dprs = (1, 2, 4, 8) if reference else (2, 4)
         for dpr, width in product(dprs, PIXEL_WIDTHS):
-            page = browser.new_page(viewport={'width': width, 'height': 900}, device_scale_factor=dpr)
             variants = [('listing', '/c/basketball'), ('hero', '/')]
             if reference and width == 320 and dpr == 4:
                 variants.append(('wrapped', '/c/basketball'))
             if reference and width in (1023, 1024) and dpr == 1:
                 variants.append(('hero-element', '/'))
             for scale, path in variants:
-                assert page.goto(origin + path, wait_until='networkidle').ok
-                card = page.locator('a.event-card:has(.banner-score)').first
-                expect(card.locator('.banner-score')).to_have_text([str(away_score), str(home_score)])
-                expect(card.locator('.banner-status-tier:nth-child(2) .banner-status-line')).to_have_text(detail)
-                page.wait_for_function('document.fonts.status === "loaded"', timeout=15_000)
-                assert page.evaluate("[...document.fonts].some(face => face.family.includes('Acumin Pro Extra Condensed') && face.status === 'loaded')")
-                if engine == 'chromium':
-                    assert_acumin_used(card, len(str(away_score)))
-                if scale == 'hero-element':
-                    double_text(page)
-                elif scale == 'wrapped':
-                    # Feed states are single words. Replace the rendered fixture state and resize
-                    # so the real component fit pass sees two lines and collapsed whitespace.
-                    state = card.locator('.banner-status-tier:first-child .banner-status-line')
-                    state.evaluate("el => { el.firstChild.data = 'Additional  Time'; }")
-                    page.evaluate("document.documentElement.style.setProperty('font-size', '200%', 'important')")
-                    settle_fit(page)
-                    expect(state).to_have_attribute('data-wrap', '', timeout=15_000)
-                    assert banner_geometry(card)['paint']['tier-0']['lines'] >= 2
-                row = measure_pixel_card(card, dict(engine=engine, version=browser.version,
-                                                    width=width, scale=scale, fixture=fixture), dpr)
-                if 'parity' in row:
-                    check_parity_controls(card, row)
-                if scale.startswith('hero'):
-                    assert_hero_digit_fill(row, (engine, width, dpr, 'paint'))
-                results.append(row)
-            page.close()
+                # Reusing a page across variants can stall WebKit screenshots at document.fonts.ready.
+                with browser.new_page(viewport={'width': width, 'height': 900}, device_scale_factor=dpr) as page:
+                    assert page.goto(origin + path, wait_until='networkidle').ok
+                    card = page.locator('a.event-card:has(.banner-score)').first
+                    expect(card.locator('.banner-score')).to_have_text([str(away_score), str(home_score)])
+                    expect(card.locator('.banner-status-tier:nth-child(2) .banner-status-line')).to_have_text(detail)
+                    page.wait_for_function('document.fonts.status === "loaded"', timeout=15_000)
+                    assert page.evaluate("[...document.fonts].some(face => face.family.includes('Acumin Pro Extra Condensed') && face.status === 'loaded')")
+                    if engine == 'chromium':
+                        assert_acumin_used(card, len(str(away_score)))
+                    if scale == 'hero-element':
+                        double_text(page)
+                    elif scale == 'wrapped':
+                        # Feed states are single words. Replace the rendered fixture state and resize
+                        # so the real component fit pass sees two lines and collapsed whitespace.
+                        state = card.locator('.banner-status-tier:first-child .banner-status-line')
+                        state.evaluate("el => { el.firstChild.data = 'Additional  Time'; }")
+                        page.evaluate("document.documentElement.style.setProperty('font-size', '200%', 'important')")
+                        settle_fit(page)
+                        expect(state).to_have_attribute('data-wrap', '', timeout=15_000)
+                        assert banner_geometry(card)['paint']['tier-0']['lines'] >= 2
+                    row = measure_pixel_card(card, dict(engine=engine, version=browser.version,
+                                                        width=width, scale=scale, fixture=fixture), dpr)
+                    if 'parity' in row:
+                        check_parity_controls(card, row)
+                    if scale.startswith('hero'):
+                        assert_hero_digit_fill(row, (engine, width, dpr, 'paint'))
+                    results.append(row)
         if reference:
             centre_rows.extend(check_row_centre_paint(browser, engine, origin, DEAD_BAND_WIDTHS))
         browser.close()
