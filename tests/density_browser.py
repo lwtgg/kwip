@@ -25,6 +25,93 @@ CATEGORY = ('Basketball category', '/c/basketball', None, 0.05)
 SHORT_REPLAY = ('Short replay', VOD, 'Replay player', 0.10)
 
 
+def assert_header_geometry(header, width, text_scale, theme, compact):
+    label = (width, text_scale, theme, compact)
+    client, scroll = header.evaluate('el => [el.clientWidth, el.scrollWidth]')
+    assert client == scroll == width, (label, client, scroll)
+
+    logo = header.get_by_role('link', name='kwip', exact=True)
+    mirror = header.get_by_role('link', name='Mirror domains')
+    opposite = 'light' if theme == 'dark' else 'dark'
+    theme_button = header.get_by_role('button', name=f'Switch to {opposite} theme')
+    density = header.get_by_role('button', name='Compact layout' if compact else 'Comfortable layout', exact=True)
+    nav = header.get_by_role('navigation', name='Category jump bar')
+    expect(logo.get_by_role('img')).to_be_visible()
+    for item in (logo, mirror, theme_button, density, nav):
+        box = item.bounding_box()
+        assert box and 0 <= box['x'] and box['x'] + box['width'] <= width, (label, box)
+        if item is not nav:
+            assert box['width'] >= 44 and box['height'] >= 44, (label, box)
+
+    def center_y(item):
+        box = item.bounding_box()
+        return box['y'] + box['height'] / 2
+
+    if text_scale == 100:
+        assert abs(center_y(logo) - center_y(mirror)) <= 1, label
+        if width == 1024:
+            assert abs(center_y(logo) - center_y(nav)) <= 1, label
+        else:
+            assert center_y(nav) > center_y(mirror), label
+    return logo, mirror, theme_button, density, nav
+
+
+def assert_reverse_card_focus(page, header, tab_key):
+    cards = page.locator('main a.event-card')
+    expect(cards).to_have_count(2)
+    cards.nth(1).focus()
+    page.evaluate('scrollTo(0, document.documentElement.scrollHeight)')
+    first = cards.first
+    assert first.bounding_box()['y'] < 0
+    page.keyboard.press(f'Shift+{tab_key}')
+    expect(first).to_be_focused()
+    expect(first).to_be_in_viewport()
+    card_top = first.bounding_box()['y']
+    box = header.bounding_box()
+    header_bottom = box['y'] + box['height']
+    assert card_top >= header_bottom, (card_top, header_bottom)
+    print(f'Reverse tab reveals the card at y={card_top:.1f}px below the {header_bottom:.1f}px header')
+
+
+def check_header(browser, origin, width, text_scale, *, tab_key='Tab'):
+    zoomed = text_scale == 200
+    with browser.new_context(viewport={'width': width, 'height': 580 if zoomed else 700}) as context:
+        context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/')
+                      else route.abort())
+        page = context.new_page()
+        path = CATEGORY[1] if zoomed else '/'
+        assert page.goto(origin + path, wait_until='networkidle').ok
+        root = page.locator('html')
+        expect(root).to_have_attribute('data-hydrated', '')
+        if zoomed:
+            root.evaluate("el => { el.style.fontSize = '200%'; }")
+            expect(root).to_have_css('font-size', '32px')
+        header = page.get_by_role('banner')
+        logo, mirror, theme_button, density, nav = assert_header_geometry(header, width, text_scale, 'dark', False)
+        expect(mirror).to_have_attribute('href', '/mirrors')
+        if zoomed:
+            cue = header.locator('nav + svg')
+            expect(cue).to_be_visible()
+            for target in (page.get_by_role('link', name='Skip to content'), logo, mirror, theme_button, density):
+                page.keyboard.press(tab_key)
+                expect(target).to_be_focused()
+            for link in nav.get_by_role('link').all():
+                page.keyboard.press(tab_key)
+                expect(link).to_be_focused()
+                expect(link).to_be_in_viewport(ratio=0.99)
+            assert nav.evaluate('el => el.scrollLeft') > 0
+            expect(cue).to_have_count(0)
+
+            assert_reverse_card_focus(page, header, tab_key)
+            page.evaluate('scrollTo(0, 0)')
+            theme_button.click()
+            density.click()
+            expect(root).to_have_attribute('data-theme', 'light')
+            assert_mode(page, True)
+            assert_header_geometry(header, width, text_scale, 'light', True)
+        print(f'Header at {width}px and {text_scale}% root text')
+
+
 def snapshot(page, player):
     return page.evaluate("""player => {
       const selectors = ['[data-ad-format]'];
@@ -141,6 +228,9 @@ def main():
         vod_path.write_text(json.dumps({'success': True, 'data': replay}))
         browser = pw.chromium.launch()
         with worker(directory, 'density', output, EXTERNAL_DESTINATION, False, player='/fixtures') as origin:
+            if not args.baseline:
+                for width, text_scale in ((320, 200), (320, 100), (390, 100), (1024, 100)):
+                    check_header(browser, origin, width, text_scale)
             for width in (390, 1280):
                 for route in ROUTES:
                     check_page(browser, origin, width, route, args.baseline)
