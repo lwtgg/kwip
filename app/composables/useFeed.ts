@@ -1,4 +1,8 @@
 import { onMounted, onScopeDispose, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
+import type { FeedMatch } from '../utils/liveScoreWire.ts'
+import { effectiveScoreMatch, scoreFixture, type ScoreFixture } from '../utils/liveScoreOverlay.ts'
+import { slugifyCategory } from '../utils/supplementMatch.ts'
+import { useLiveScores } from './useLiveScores.ts'
 import { sourceKey } from '../utils/sourceIdentity.ts'
 import { SUPPLEMENT_CACHE_TTL_MS } from '../utils/strmfree.ts'
 import {
@@ -9,6 +13,7 @@ import {
   getFeedGeneration,
   getFeedFallback,
   isCrossOriginFeed,
+  isGenerationFeed,
   type FeedEndpoint,
   type FeedProvenance,
 } from '../../server/utils/feed.ts'
@@ -33,16 +38,10 @@ export interface FeedSubstream {
   iframe: string
 }
 
-export interface MatchSide {
-  name: string
-  abbreviation: string
-  color: string | null
-  logo: string | null
-  score: number | null
-}
+export type { ScoreSide as MatchSide } from '../utils/liveScoreWire.ts'
 
 export interface FeedStreamItem {
-  match?: { state: 'pre' | 'in' | 'post'; detail: string; away: MatchSide; home: MatchSide }
+  match?: FeedMatch
   id: number
   name: string
   tag: string
@@ -327,12 +326,69 @@ export function usePing() {
   return useFeedEndpoint<FeedPingResponse>('feed:ping', () => ({ kind: 'ping' }))
 }
 
-export function useStreams(poll = true) {
+function useStreamsFeed(poll: boolean) {
   return useFeedEndpoint<FeedStreamsResponse>(
     'feed:streams',
     () => ({ kind: 'streams' }),
     poll ? () => true : undefined,
   )
+}
+
+function scoreOverlayEnabled() {
+  const { feedBase, liveScores } = useRuntimeConfig().public
+  return liveScores === true && isGenerationFeed(feedBase)
+}
+
+export function useStreams(poll = true) {
+  const feed = useStreamsFeed(poll)
+  if (import.meta.server || !poll || !scoreOverlayEnabled()) return feed
+
+  const route = useRoute()
+  const listedFixtures = computed(() => {
+    const payload = feed.data.value
+    if (!payload?.fromSnapshot || !payload.scorePublishedAt) return []
+    const categorySlug = route.path.startsWith('/c/') ? String(route.params.category || '') : undefined
+    if (route.path !== '/' && categorySlug === undefined) return []
+    return payload.streams.flatMap(category => {
+      if (categorySlug !== undefined && slugifyCategory(category.category) !== categorySlug) return []
+      return category.streams.flatMap(item => {
+        const fixture = scoreFixture(item, payload, item.always_live ?? category.always_live)
+        return fixture ? [{ item, fixture }] : []
+      })
+    })
+  })
+  const selected = useLiveScores(computed(() => listedFixtures.value.map(({ fixture }) => fixture)))
+  const matches = computed((previous?: Map<FeedStreamItem, FeedMatch>) => {
+    const next = new Map<FeedStreamItem, FeedMatch>()
+    if (selected.value.size) {
+      for (const { item, fixture } of listedFixtures.value) {
+        const match = effectiveScoreMatch(fixture, selected.value)
+        if (match && match !== fixture.match) next.set(item, match)
+      }
+    }
+    if (previous?.size === next.size && [...next].every(([item, match]) => previous.get(item) === match)) return previous
+    return next
+  })
+  const data = computed(() => {
+    const payload = feed.data.value
+    if (!payload || !matches.value.size) return payload
+    let changed = false
+    const streams = payload.streams.map(category => {
+      let changedCategory = false
+      const items = category.streams.map(item => {
+        const match = matches.value.get(item)
+        if (!match || match === item.match) return item
+        changedCategory = true
+        return { ...item, match }
+      })
+      if (!changedCategory) return category
+      changed = true
+      return { ...category, streams: items }
+    })
+    return changed ? { ...payload, streams } : payload
+  })
+  // Preserve Nuxt's awaitable async-data contract and keep its refs/payload raw.
+  return Object.assign(feed.then(resolved => ({ ...resolved, data })), feed, { data })
 }
 
 type RawStreamDetail = Omit<FeedStreamDetail,
@@ -357,7 +413,7 @@ type RawStreamDetail = Omit<FeedStreamDetail,
 }
 
 export function useStream(uriName: MaybeRefOrGetter<string>) {
-  const list = useStreams()
+  const list = useStreamsFeed(true)
   const feed = useFeedEndpoint<{ success: true; data: RawStreamDetail; timestamp?: number }>(
     () => `feed:stream:${toValue(uriName)}`,
     () => ({ kind: 'stream', uriName: toValue(uriName) }),
@@ -433,7 +489,7 @@ export function useStream(uriName: MaybeRefOrGetter<string>) {
   }, { immediate: true, flush: 'sync' })
 
   const isFixture = /(?:^|\/)fixtures\/?$/.test(useRuntimeConfig().public.feedBase)
-  const matchingListItem = computed(() => {
+  const snapshotListItem = computed(() => {
     for (const category of list.data.value?.streams ?? []) {
       const item = category.streams.find((stream) => stream.uri_name === toValue(uriName))
       if (item) {
@@ -446,11 +502,11 @@ export function useStream(uriName: MaybeRefOrGetter<string>) {
     }
   })
 
-  const detail = computed<FeedStreamDetail | null>(() => {
+  const snapshotDetail = computed<FeedStreamDetail | null>(() => {
     const raw = feed.data.value?.data
     if (!raw) return null
     const uri = raw.uri_name ?? raw.uri
-    const matched = matchingListItem.value
+    const matched = snapshotListItem.value
     const fixtureItem = isFixture && uri !== toValue(uriName) ? matched : undefined
     if (uri !== toValue(uriName) && !fixtureItem) return null
 
@@ -497,6 +553,29 @@ export function useStream(uriName: MaybeRefOrGetter<string>) {
       ],
       substreams: undefined,
     }
+  })
+  if (import.meta.server || !scoreOverlayEnabled()) {
+    return { feed, list, detail: snapshotDetail, matchingListItem: snapshotListItem, publishedDetail }
+  }
+
+  const fixture = computed(() => {
+    const item = snapshotDetail.value
+    const payload = feed.data.value
+    if (item && payload?.fromSnapshot && payload.scorePublishedAt) return scoreFixture(item, payload)
+  })
+  const selected = useLiveScores(computed<ScoreFixture[]>(() => fixture.value ? [fixture.value] : []))
+  const effectiveMatch = computed(() => effectiveScoreMatch(fixture.value, selected.value))
+  const detail = computed(() => {
+    const item = snapshotDetail.value
+    const match = effectiveMatch.value
+    return item && match && match !== item.match ? { ...item, match } : item
+  })
+  const matchingListItem = computed(() => {
+    const item = snapshotListItem.value
+    const payload = list.data.value
+    if (!item || !payload?.fromSnapshot || !payload.scorePublishedAt) return item
+    const match = effectiveScoreMatch(scoreFixture(item, payload), selected.value)
+    return match && match !== item.match ? { ...item, match } : item
   })
   return { feed, list, detail, matchingListItem, publishedDetail }
 }

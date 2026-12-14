@@ -385,6 +385,8 @@ test('an unchanged publish re-verifies the listing without moving the listing or
   const { bucket, manifest } = fixture()
   manifest.commitId = '20261119T000500Z-89abcdef'
   manifest.listsVerifiedAt = '2026-11-19T00:05:00Z'
+  const receipt = Date.parse(time) - 30_000
+  Object.assign(manifest, { scoreObservedAt: { NBA: receipt, LaLiga: Date.parse(time) + 1, Unknown: receipt } })
   const result = await readFeedGeneration(bucket, requestUrl, requestUrl.host, [...endpoints])
   const list = result.get(endpoints[0])
   const item = result.get(endpoints[1])
@@ -393,6 +395,10 @@ test('an unchanged publish re-verifies the listing without moving the listing or
   assert.equal(list?.capturedAt, channels.timestamp)
   assert.equal(item?.capturedAt, channels.timestamp)
   assert.equal(list?.listsVerifiedAt, Date.parse(manifest.listsVerifiedAt) / 1000)
+  for (const payload of [list, item]) {
+    assert.equal(payload?.scorePublishedAt, Date.parse(time))
+    assert.deepEqual(payload?.scoreObservedAt, { NBA: receipt })
+  }
 })
 
 test('new requests reuse decoded ranges across unchanged publications', async () => {

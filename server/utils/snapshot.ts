@@ -1,5 +1,7 @@
 import { resolveHeroEmbed, type EventSources } from '../../app/utils/topEvent.ts'
 import { feedDetailPath, isSnapshotPath, type FeedCollection } from './feed-path.ts'
+import { leaguePaths } from '../../scripts/scoreboard.mjs'
+import { positiveInteger, scoreRecord } from '../../app/utils/liveScoreWire.ts'
 
 import { isFreshSnapshotHealth, type SnapshotHealth, type SnapshotSourceHealth } from '../../app/utils/snapshotHealth.ts'
 
@@ -55,7 +57,20 @@ function parseManifest(value: unknown) {
     end += length
   }
   if (end !== size) return invalid()
-  return { commitId, payloadId, payloadKey, size, ranges, listsVerifiedAt: Date.parse(listsVerifiedAt as string) }
+  const published = Date.parse(publishedAt as string)
+  const observations = scoreRecord(record(value).scoreObservedAt)
+  const scoreObservedAt: Record<string, number> = {}
+  if (observations) {
+    for (const league of Object.keys(leaguePaths)) {
+      const receipt = observations[league]
+      if (positiveInteger(receipt) && receipt <= published) scoreObservedAt[league] = receipt
+    }
+  }
+  return {
+    commitId, payloadId, payloadKey, size, ranges, publishedAt: published,
+    listsVerifiedAt: Date.parse(listsVerifiedAt as string),
+    scoreObservedAt: Object.keys(scoreObservedAt).length ? scoreObservedAt : undefined,
+  }
 }
 
 type SnapshotPayload = Record<string, unknown> & { success: true }

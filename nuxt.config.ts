@@ -53,6 +53,10 @@ export default defineNuxtConfig({
     // Rule 7: node-server stays usable via NITRO_PRESET=node-server
     preset: process.env.NITRO_PRESET || 'cloudflare_module',
     handlers: [{
+      route: '/api/scores',
+      method: 'get',
+      handler: fileURLToPath(new URL('./server/handlers/scores.ts', import.meta.url)),
+    }, {
       route: '/go/:placement',
       method: 'get',
       handler: fileURLToPath(new URL('./server/handlers/ad-redirect.ts', import.meta.url)),
@@ -78,6 +82,7 @@ export default defineNuxtConfig({
     adDestination: '',
     public: {
       ads: false,
+      liveScores: false,
       bannerCreatives: {
         'home-banner': { image: '', alt: '', destination: '' },
         'event-banner': { image: '', alt: '', destination: '' },

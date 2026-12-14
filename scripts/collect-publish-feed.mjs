@@ -126,6 +126,7 @@ async function collectFeed(base, directory, current, result, deadline, fixture) 
   const scoreRecords = []
   let streamListing
   const scoreChanged = new Set()
+  const scoreObservedAt = {}
   const supplementListing = fixture ? undefined : fetchSupplementListing(deadline)
   const pitSportListing = fixture ? undefined : fetchPitSportListing(deadline)
   const zliveListing = fixture ? undefined : fetchZliveListing(deadline)
@@ -308,6 +309,13 @@ async function collectFeed(base, directory, current, result, deadline, fixture) 
       deadline: Math.min(performance.now() + 8_000, deadline - probeBudgetMs - packReserveMs),
       maxRequests: providerRequestLimit - result.providerRequests,
       onRequest: () => result.providerRequests++,
+      onMatch({ item, match, ref, observedAt }) {
+        // All matches from this league use the same fetched board. Keep only stable
+        // identity in the packed bytes. The receipt belongs to this payload's manifest.
+        if (!ref) return
+        match.ref = ref
+        scoreObservedAt[item.tag] = observedAt
+      },
     })
     result.scores.shed = 0
     const hadMatch = new Set(scoreRecords.filter(record => record.payload.data.match !== undefined))
@@ -423,9 +431,13 @@ async function collectFeed(base, directory, current, result, deadline, fixture) 
     data.copy(bytes, endpoint.offset)
   }
   timeLeft(deadline, 'Collection deadline exceeded')
+  const packedScoreLeagues = new Set(scoreRecords.filter(({ item }) => item.match?.ref).map(({ item }) => item.tag))
+  for (const tag of Object.keys(scoreObservedAt)) {
+    if (!packedScoreLeagues.has(tag)) delete scoreObservedAt[tag]
+  }
   return { snapshot: {
     bytes, size, endpoints: entries.map(({ endpoint }) => endpoint), hashes,
-    hasSupplements, supplementEvents,
+    hasSupplements, supplementEvents, scoreObservedAt,
   } }
 }
 
@@ -702,6 +714,7 @@ async function publish(result, deadline) {
         size: snapshot.size, hashes: snapshot.hashes, publishedAt: now,
         ...(snapshot.hasSupplements ? { hasSupplements: true } : {}),
         supplementEvents: snapshot.supplementEvents,
+        ...(Object.keys(snapshot.scoreObservedAt).length ? { scoreObservedAt: snapshot.scoreObservedAt } : {}),
         listsVerifiedAt: now, detailsVerifiedAt: now, endpoints: snapshot.endpoints,
       }
 
@@ -709,6 +722,10 @@ async function publish(result, deadline) {
   if (!unchanged && body.length > fileLimit) {
     // Readers limit the manifest to 2 MiB. Oversized detail metadata is optional.
     delete manifest.supplementEvents
+    body = json(manifest)
+  }
+  if (!unchanged && body.length > fileLimit) {
+    delete manifest.scoreObservedAt
     body = json(manifest)
   }
   result.bytes = { snapshot: manifest.size, manifest: body.length, payloadPut: 0 }

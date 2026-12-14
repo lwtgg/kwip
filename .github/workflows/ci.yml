@@ -56,6 +56,8 @@ jobs:
               python -u tests/top_event_browser.py .output --below-fold-only --engine webkit &&
               python -u tests/live_score_browser.py .output --browser chromium &&
               python -u tests/live_score_browser.py .output --browser webkit &&
+              python -u tests/live_score_overlay_browser.py .output --browser chromium &&
+              python -u tests/live_score_overlay_browser.py .output --browser webkit &&
               python -u tests/top_event_browser.py .output --score-layout-only &&
               python -u tests/listing_reflow_browser.py .output &&
               pnpm test:node-preset

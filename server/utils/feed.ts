@@ -16,6 +16,11 @@ export function getFeedAssets(event?: H3Event): FeedAssets | undefined {
   return getCloudflareEnv(event)?.ASSETS
 }
 
+export function getFeedSnapshotBucket(event: H3Event, binding: string): SnapshotBucket | undefined {
+  const bucket = getCloudflareEnv(event)?.[binding] as SnapshotBucket | undefined
+  if (typeof bucket?.get === 'function') return bucket
+}
+
 export class FeedResponseError extends Error {
   constructor(message: string) {
     super(message)
@@ -41,6 +46,8 @@ export interface FeedProvenance {
   fromSnapshot?: true
   capturedAt?: number
   listsVerifiedAt?: number
+  scorePublishedAt?: number
+  scoreObservedAt?: Record<string, number>
   detailGeneration?: string
   healthGeneration?: string
   hasSnapshotReplay?: true
@@ -495,6 +502,10 @@ export async function readFeedGeneration(
         const payload = normalizeSnapshotPayload(path, entry, host)
         if (path === 'streams') payload.listsVerifiedAt = Math.floor(manifest.listsVerifiedAt / 1000)
         if ((path === 'streams' || path === streamPath) && Number.isFinite(capturedAt)) payload.capturedAt = capturedAt
+        if (path === 'streams' || path === streamPath) {
+          payload.scorePublishedAt = manifest.publishedAt
+          if (manifest.scoreObservedAt) payload.scoreObservedAt = manifest.scoreObservedAt
+        }
         if (path === streamPath) {
           payload.detailGeneration = identity
           if (hasHealth) payload.healthGeneration = identity
@@ -553,9 +564,8 @@ type FeedContext = H3Event['context'] & {
 function getRequestReader(event: H3Event, binding: string, requestUrl: URL, slot: typeof requestReader | typeof retryReader = requestReader) {
   const context: FeedContext = event.context
   if (context[slot]) return context[slot]
-  const candidate = getCloudflareEnv(event)?.[binding] as Partial<SnapshotBucket> | undefined
-  if (typeof candidate?.get !== 'function') return
-  const bucket = candidate as SnapshotBucket
+  const bucket = getFeedSnapshotBucket(event, binding)
+  if (!bucket) return
   return context[slot] = { bucket, reader: createRequestSnapshotReader(bucket, pageRequirements(requestUrl).at(-1)!.kind) }
 }
 
