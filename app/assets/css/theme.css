@@ -782,9 +782,9 @@
 .banner-lineup[data-wide-detail]:not([data-stacked]) .banner-progress { grid-column: 2 / 5; }
 .banner-fit-text[data-mono] { font-family: ui-monospace, monospace; }
 
-/* On wide listing and featured cards, the middle track narrows and each score hugs the detail. */
+/* On desktop, the middle track narrows and each score hugs the detail. */
 @media (width >= 64rem) {
-  .match-banner:is([data-scale='listing'], .card-hero > [data-scale='hero']:has(.banner-score-slot)) {
+  .match-banner:is([data-scale='listing'], [data-scale='hero']:has(.banner-score-slot)) {
     --banner-status-width: 16%;
 
     & .banner-lineup:not([data-stacked]) {
