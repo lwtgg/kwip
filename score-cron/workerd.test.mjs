@@ -25,7 +25,7 @@ test('Workerd claims a :58 slot once across rollover and does not follow scorebo
   const output = mkdtempSync(join(tmpdir(), 'kwip-score-workerd-'))
   t.after(() => rmSync(output, { recursive: true, force: true }))
   const wrangler = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url))
-  execFileSync(process.execPath, [wrangler, 'deploy', '--dry-run', '--config', configFile, '--outdir', output], { stdio: 'inherit' })
+  execFileSync(process.execPath, [wrangler, 'deploy', '--dry-run', '--config', configFile, '--env=', '--outdir', output], { stdio: 'inherit' })
 
   const seen = []
   const logs = new EventEmitter()

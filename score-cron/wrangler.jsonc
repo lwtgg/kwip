@@ -12,5 +12,12 @@
     "enabled": true,
     "logs": { "enabled": true, "invocation_logs": true },
     "traces": { "enabled": true }
+  },
+  "env": {
+    "production": {
+      "name": "kwip-score-cron",
+      "routes": [],
+      "r2_buckets": [{ "binding": "FEED_SNAPSHOTS", "bucket_name": "kwip-feed-prod" }]
+    }
   }
 }
