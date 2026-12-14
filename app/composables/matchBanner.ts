@@ -35,7 +35,8 @@ export function matchBannerContent(match: Match, viewers: string | number, metri
   delayed = false, clock: { capturedAt?: number; now?: number } = {}) {
   const state = delayed && match.state === 'pre' ? delayedState : match.state === 'in' && stale ? 'Listed live · Unconfirmed' : stateLabels[match.state]
   const hasScores = match.away.score !== null && match.home.score !== null
-  const shown = matchMinute(match.detail, match.state, clock.capturedAt, clock.now, stale)
+  const scoreCapture = match.observedAt === undefined ? clock.capturedAt : Math.floor(match.observedAt / 1000)
+  const shown = matchMinute(match.detail, match.state, scoreCapture, clock.now, stale)
   const detail = match.state === 'pre' && !hasScores ? 'vs' : shown === stateLabels[match.state] ? '' : shown
   const exact = formatViewersExact(viewers)
   const unit = exact === '1' ? metric.slice(0, -1) : metric

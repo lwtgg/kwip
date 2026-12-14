@@ -23,7 +23,7 @@ before(async () => {
   const port = await freePort()
   origin = `http://127.0.0.1:${port}`
   server = spawn(process.execPath, [join(output, 'server/index.mjs')], {
-    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NITRO_PRESET: '' },
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NITRO_PRESET: '', NUXT_PUBLIC_LIVE_SCORES: 'true' },
     stdio: ['ignore', 'ignore', 'inherit'],
   })
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -55,4 +55,11 @@ test('node_server build serves immutable chunks and a short-lived build manifest
     assert.equal(response.headers.get('cache-control'), cache, path)
     await response.body?.cancel()
   }
+})
+
+test('enabled score endpoint falls back to an empty no-store payload on Node', async () => {
+  const response = await fetch(origin + '/api/scores')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await response.json(), { schema: 1, seq: null, generatedAt: null, events: {} })
 })

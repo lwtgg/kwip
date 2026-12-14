@@ -258,7 +258,16 @@ const mock = String.raw`
       assert.equal(manifest.payloadKey, 'snapshots/' + manifest.payloadId + '.bin')
       assert.notEqual(manifest.commitId, current?.commitId)
       if (packed) assert.equal(manifest.payloadId, manifest.commitId)
-      else assert.equal(manifest.payloadId, current.payloadKey.slice(10, -4))
+      else {
+        assert.equal(manifest.payloadId, current.payloadKey.slice(10, -4))
+        assert.equal(manifest.publishedAt, current.publishedAt)
+        assert.deepEqual(manifest.scoreObservedAt, current.scoreObservedAt)
+      }
+      if (mode === 'scores') {
+        const observedAt = manifest.scoreObservedAt['Premier League']
+        assert.ok(observedAt > startsAt * 1000 - 5000 && observedAt <= Date.parse(manifest.publishedAt))
+        assert.deepEqual(Object.keys(manifest.scoreObservedAt), ['Premier League'])
+      }
       const paths = ['streams', 'vods', ...Object.keys(fixture).filter(path => path.includes('/')).sort()]
       if (split || nearbyPitSport || zliveAvailable || mode === 'capacity') paths.push('health.json')
       assert.deepEqual(manifest.endpoints.map(({ path }) => path), paths)
@@ -283,6 +292,8 @@ const mock = String.raw`
             assert.equal(item.match.away.name, 'Away FC')
             assert.equal(item.match.home.name, 'Home FC')
             assert.equal(item.match.detail, 'Halftime')
+            assert.equal(item.match.ref, 'espn:eng.1:score1:@0')
+            assert.equal('observedAt' in item.match, false)
             assert.equal(item.match.home.score, 2)
           } else if (path === 'streams' && mode !== 'baseline') {
             const expected = structuredClone(fixture.streams)
@@ -396,7 +407,9 @@ test('republishes matching list hashes with incomplete or incorrect endpoint cov
   const [missingResult, wrongResult, completeResult] = await Promise.all([
     publish([], missing),
     publish([], wrong),
-    publish([], { ...dryRun.manifest, payloadId: undefined }),
+    publish([], { ...dryRun.manifest, payloadId: undefined,
+      scoreObservedAt: { NBA: Date.parse(dryRun.manifest.publishedAt) - 30_000 },
+    }),
   ])
   for (const result of [missingResult, wrongResult]) {
     assert.equal(result.outcome, 'published')

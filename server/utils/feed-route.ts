@@ -38,7 +38,8 @@ export async function serveFeedPath(
     return { status: 200, headers, body }
   }
   try {
-    const body = await fetchFeed(fetcher, { ...feedConfig, feedBase: 'https://api.ppv.st/api' }, url, endpoint, getFeedAssets(event))
+    const payload = await fetchFeed<{ success: true }>(fetcher, { ...feedConfig, feedBase: 'https://api.ppv.st/api' }, url, endpoint, getFeedAssets(event))
+    const { scorePublishedAt: _published, scoreObservedAt: _observed, ...body } = payload
     return { status: 200, headers, body }
   } catch {
     return { status: 503, headers, body: { success: false, error: 'Feed unavailable' } }

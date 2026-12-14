@@ -62,7 +62,7 @@ def fixture_assets(output, directory, player=PLAYER):
 
 
 @contextmanager
-def worker(directory, name, output, destination, enabled, *, variables=None, player=PLAYER, banner_fixture=None, log_path=None):
+def worker(directory, name, output, destination, enabled, *, variables=None, player=PLAYER, banner_fixture=None, snapshot_objects=None, log_path=None):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
@@ -87,15 +87,24 @@ directory = {json.dumps(str(assets))}
 not_found_handling = "none"
 [vars]
 ''' + ''.join(f'{key} = {json.dumps(value)}\n' for key, value in runtime_vars.items())
-    persist = []
+    persist = ['--persist-to', str(directory / f'{name}-r2')] if banner_fixture or snapshot_objects else []
     if banner_fixture:
         config_text += '\n[[r2_buckets]]\nbinding = "BANNER_ASSETS"\nbucket_name = "kwip-test-banners"\n'
-        persist = ['--persist-to', str(directory / f'{name}-r2')]
+    if snapshot_objects:
+        config_text += '\n[[r2_buckets]]\nbinding = "FEED_SNAPSHOTS"\nbucket_name = "kwip-test-scores"\n'
     config.write_text(config_text)
     if banner_fixture:
         subprocess.run(
             ['pnpm', 'exec', 'wrangler', 'r2', 'object', 'put', 'kwip-test-banners/house.jpg',
              '--local', '--config', str(config), '--file', str(banner_fixture), *persist],
+            check=True, capture_output=True,
+        )
+    for index, (key, value) in enumerate((snapshot_objects or {}).items()):
+        fixture = directory / f'{name}-object-{index}'
+        fixture.write_bytes(value)
+        subprocess.run(
+            ['pnpm', 'exec', 'wrangler', 'r2', 'object', 'put', f'kwip-test-scores/{key}',
+             '--local', '--config', str(config), '--file', str(fixture), *persist],
             check=True, capture_output=True,
         )
     log_file = log_path.open("w+b") if log_path else tempfile.TemporaryFile()
