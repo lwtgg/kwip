@@ -1,6 +1,6 @@
 const minute = 60_000
 export const alertKey = 'cron-feed-alert.json'
-const repo = 'https://api.github.com/repos/lwtgg/kwip'
+export const repo = 'https://api.github.com/repos/lwtgg/kwip'
 const positive = (value) => Number.isSafeInteger(value) && value > 0
 
 export function alertBudget(ageMs, recovering = false, observingFailure = false) {
@@ -56,6 +56,35 @@ export function definitiveCreateRejection(status) {
   return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 499
 }
 
+export async function issueRequest(request, token, url, options, stage) {
+  if (!token) throw new Error('missing-github-token')
+  const response = await request(url, {
+    redirect: 'manual', signal: AbortSignal.timeout(10_000), ...options,
+    headers: {
+      Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'kwip-feed-cron',
+      'Content-Type': 'application/json',
+    },
+  })
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
+    throw Object.assign(new Error(response.status === 403 && stage !== 'workflow-state' ? 'missing-issues-scope' : 'alert-github-error'), { status: response.status })
+  }
+  return response
+}
+
+export function issueSearchUrl(label) {
+  const query = new URLSearchParams({ q: `repo:lwtgg/kwip is:issue is:open label:${label}`, per_page: '1', sort: 'created', order: 'asc' })
+  return `https://api.github.com/search/issues?${query}`
+}
+
+export function validateIssueSearch(found) {
+  if (!Array.isArray(found.items) || found.incomplete_results !== false || !Number.isSafeInteger(found.total_count) ||
+      found.total_count < found.items.length || (found.total_count > 0 && !found.items.length) ||
+      found.items.some((issue) => !positive(issue.number) || issue.state !== 'open' || issue.pull_request ||
+        issue.repository_url !== repo)) throw new Error('invalid-issue-search')
+}
+
 function publisherHeld(state, now) {
   return state.paused === true || Date.parse(state.retryNotBefore) > now
 }
@@ -106,20 +135,7 @@ export async function runAlerts(env, now, result, context, request) {
     }
     let output = { action: 'none' }
     const github = async (url, options = {}, token = env.GITHUB_ALERT_TOKEN || env.GITHUB_REFRESH_TOKEN) => {
-      if (!token) throw new Error('missing-github-token')
-      const response = await request(url, {
-        redirect: 'manual', signal: AbortSignal.timeout(10_000), ...options,
-        headers: {
-          Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`,
-          'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'kwip-feed-cron',
-          'Content-Type': 'application/json',
-        },
-      })
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {})
-        throw Object.assign(new Error(response.status === 403 && stage !== 'workflow-state' ? 'missing-issues-scope' : 'alert-github-error'), { status: response.status })
-      }
-      return response
+      return issueRequest(request, token, url, options, stage)
     }
     // Workflow state belongs to the workflow metadata, not its run statuses.
     // Probe on non-notifying stale ticks and persist a disabled observation;
@@ -139,13 +155,9 @@ export async function runAlerts(env, now, result, context, request) {
     }
     if (action !== 'none') {
       stage = 'search'
-      const query = new URLSearchParams({ q: 'repo:lwtgg/kwip is:issue is:open label:feed-stale', per_page: '1', sort: 'created', order: 'asc' })
-      const search = await github(`https://api.github.com/search/issues?${query}`)
+      const search = await github(issueSearchUrl('feed-stale'))
       const found = await search.json()
-      if (!Array.isArray(found.items) || found.incomplete_results !== false || !Number.isSafeInteger(found.total_count) ||
-          found.total_count < found.items.length || (found.total_count > 0 && !found.items.length) ||
-          found.items.some((issue) => !positive(issue.number) || issue.state !== 'open' || issue.pull_request ||
-            issue.repository_url !== repo)) throw new Error('invalid-issue-search')
+      validateIssueSearch(found)
       let selected = decideIssue(action, previous, found.items, now)
       if (!found.items.length && previous.pendingCreate && !positive(previous.issue)) {
         // An empty search is not proof that a pending create failed, even on

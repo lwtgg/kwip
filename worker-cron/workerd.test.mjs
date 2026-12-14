@@ -305,4 +305,66 @@ test('Workerd scheduled handler dispatches and handles both GitHub redirects wit
     }
   }
 
+  await t.test('the separate minute trigger reads the packed listing through native R2', async (t) => {
+    const scoreLogs = new EventEmitter()
+    const scoreWorker = new Miniflare(convertV4MiniflareOptions({
+      modules: true,
+      script: readFileSync(join(output, 'index.js'), 'utf8'),
+      compatibilityDate,
+      r2Buckets: { WATCHDOG_STATE: bucket },
+      bindings: { SCORE_ALERT: 'shadow' },
+      handleStructuredLogs({ message }) {
+        if (message.includes('score_watch_tick')) scoreLogs.emit('tick', message)
+      },
+      outboundService: async () => { throw new Error('unexpected outbound call') },
+    }))
+    t.after(() => scoreWorker.dispose())
+    const native = await scoreWorker.getR2Bucket('WATCHDOG_STATE')
+    const now = Date.now()
+    const scheduledTime = new Date(now - 5 * 60_000)
+    const kickoff = Math.floor(now / 1000) - 1800
+    const side = { name: 'Team', abbreviation: 'T', color: null, logo: null, score: 2 }
+    const ref = 'espn:nhl:1:2'
+    const match = { state: 'in', detail: 'Live', away: side, home: side, ref }
+    const fixture = { id: 1, name: 'One vs Two', tag: 'NHL', starts_at: kickoff, ends_at: kickoff + 7200,
+      always_live: 0, uri_name: 'game', match }
+    const streams = JSON.stringify({ success: true, streams: [{ category: 'Sports', streams: [fixture] }] })
+    const vods = '{"success":true,"vods":[]}'
+    const commitId = '20261214T000000Z-12345678'
+    const payloadKey = `snapshots/${commitId}.bin`
+    const date = new Date(now).toISOString()
+    await native.put(payloadKey, vods + streams)
+    await native.put('current.json', JSON.stringify({
+      schema: 1, commitId, payloadKey, size: vods.length + streams.length,
+      publishedAt: date, listsVerifiedAt: date, detailsVerifiedAt: date,
+      endpoints: [
+        { path: 'vods', offset: 0, length: vods.length },
+        { path: 'streams', offset: vods.length, length: streams.length },
+      ],
+    }))
+    const generatedAt = now - 7 * 60_000
+    await native.put('scores/v1/live.json', JSON.stringify({
+      schema: 1, seq: Math.floor(generatedAt / 60_000), generatedAt,
+      events: { 'streams/game': { id: 1, startsAt: kickoff, ref, observedAt: generatedAt, match } },
+    }))
+    const worker = await scoreWorker.getWorker()
+    async function invoke() {
+      const logged = once(scoreLogs, 'tick', { signal: AbortSignal.timeout(5_000) })
+      assert.equal((await worker.scheduled({ cron: '* * * * *', scheduledTime })).outcome, 'ok')
+      return JSON.parse((await logged)[0])
+    }
+    const first = await invoke()
+    assert.equal(first.slot, Math.floor(scheduledTime.getTime() / 60_000))
+    assert.equal(first.expected, 1)
+    assert.equal(first.stallReason, 'collector-stalled')
+    assert.equal(first.wouldAction, 'none')
+    assert.equal(first.r2Reads, 4)
+    assert.equal(first.r2Writes, 1)
+    assert.equal(first.githubRequests, 0)
+    assert.equal((await invoke()).r2Writes, 0)
+    assert.ok((await (await native.get('cron-score-alert.json')).json()).shadow.stale)
+    assert.equal(await native.get('cron-feed-alert.json'), null)
+    assert.equal(await native.get('cron-dispatch-cooldown.json'), null)
+  })
+
 })

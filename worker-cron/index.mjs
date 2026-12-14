@@ -1,5 +1,6 @@
 import { AwsClient } from 'aws4fetch'
 import { runAlerts } from './watchdog.mjs'
+import { runScoreWatch } from './score-watch.mjs'
 
 const maxAgeMs = 4 * 60_000
 const maxClockSkewMs = 60_000
@@ -397,7 +398,13 @@ export async function runWatchdogTick(env, now, request = fetch) {
 }
 
 export default {
-  async scheduled(_controller, env) {
+  async scheduled(controller, env) {
+    if (controller.cron === '* * * * *') {
+      const result = await runScoreWatch(env, controller.scheduledTime, Date.now())
+      console.log(JSON.stringify({ event: 'score_watch_tick', ...result }))
+      return
+    }
+    if (controller.cron && controller.cron !== '*/5 * * * *') return
     const result = await runWatchdogTick(env, Date.now())
     console.log(JSON.stringify({ event: 'feed_refresh_tick', ...result }))
   },

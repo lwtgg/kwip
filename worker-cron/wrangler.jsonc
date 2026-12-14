@@ -6,10 +6,11 @@
   "workers_dev": false,
   "preview_urls": false,
   "triggers": {
-    "crons": ["*/5 * * * *"]
+    "crons": ["*/5 * * * *", "* * * * *"]
   },
   "vars": {
-    "R2_BUCKET": "kwip-feed-prod"
+    "R2_BUCKET": "kwip-feed-prod",
+    "SCORE_ALERT": "off"
   },
   "r2_buckets": [{ "binding": "WATCHDOG_STATE", "bucket_name": "kwip-feed-prod" }],
   "secrets": {

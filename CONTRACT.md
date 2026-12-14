@@ -31,6 +31,7 @@ server/utils/**
 nuxt.config.ts
 public/**
 score-cron/**
+worker-cron/**
 scripts/collect-publish-feed.mjs
 scripts/scoreboard.mjs
 ```

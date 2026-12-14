@@ -1,10 +1,9 @@
 # Cron pinger
 
-The scheduled Worker runs every five minutes and requests a feed refresh on
-`main` when `current.json` has no `listsVerifiedAt` or the timestamp is more
-than four minutes old. A publish run takes about two minutes, so a live score
-is at most ~6 minutes behind the provider instead of a quarter of an hour.
-GitHub's workflow schedule remains enabled.
+The five-minute trigger requests a feed refresh on `main` when
+`current.json` has no `listsVerifiedAt` or the timestamp is more than four
+minutes old. A publish run takes about two minutes. GitHub's workflow schedule
+remains enabled.
 
 Each dispatch first claims a conditional reservation in R2. A manifest
 timestamp later than the reservation's attempt time resolves it. On a stale
@@ -45,8 +44,9 @@ For a legacy `{ "until": ... }` record, the attempt time is `until` minus
 Merge the `cron_attempt` workflow input to `main` before deploying a pinger
 that sends it.
 
-1. Pause the pinger by deploying `triggers.crons: []` and verify that the
-   change has taken effect and all in-flight invocations have finished.
+1. Pause the pinger by removing `*/5 * * * *` from `triggers.crons` on the
+   cron Worker version. Verify that the change has taken effect and all
+   in-flight feed invocations have finished.
    Using the bucket-scoped R2 credentials with AWS CLI, set
    `R2_ENDPOINT` to the bucket's account S3 endpoint and capture the
    reservation body and its quoted ETag in the same GET. Use a private
@@ -186,3 +186,66 @@ pnpm exec wrangler deploy --config worker-cron/wrangler.jsonc
 The deployed secrets' scopes cannot be verified by reading local GitHub CLI
 credentials. If either token's scope is unconfirmed, leave the cron
 Worker undeployed and have the owner run the commands above after verification.
+
+## Live-score watchdog
+
+The `* * * * *` trigger checks scores independently of the five-minute feed
+refresh. It uses `WATCHDOG_STATE` to read the authoritative packed listing and
+`scores/v1/live.json`. A missing, unreadable or more than 15-minute-old listing
+suppresses both score notifications and recovery while the feed watchdog
+handles the listing. The score tick never contacts score providers.
+
+Only supported leagues with a scored fixture marked live in that listing are
+eligible. The watchdog checks path, ID, kickoff and the provider reference
+against live observations. A matching final or collector completion marker
+satisfies its fixture. Pregame observations are invalid for a live fixture.
+League freshness uses the most recent accepted live receipt in each league,
+even when the digits stay the same. That detects an independent scoreboard
+stall while other leagues advance. It does not monitor an individual missing
+fixture when another live fixture in its league has a fresh receipt.
+
+Six minutes of stale receipts, missing data or score read errors must persist
+through a distinct scheduled minute check at least 50 seconds later. When a
+league first appears with no matching observation, its six-minute grace starts
+on first sight, including when the collector file is missing or left over from
+overnight. State changes are conditional and live in `cron-score-alert.json`
+(up to 1 KiB). Quiet ticks never page. An open issue closes when the collector
+and all expected leagues are fresh, or when a quiet listing is accompanied by
+a newer collector sequence written within three minutes. An idle collector
+can leave an issue open until the next live game provides evidence.
+
+Set `SCORE_ALERT` on the cron Worker version:
+
+- `off` is the default and uses no subrequests.
+- `shadow` records observations and logs `wouldAction` without GitHub access.
+  Shadow and on retain independent histories in the state object.
+- `on` uses only `GITHUB_ALERT_TOKEN` to create one **Live scores stalled** issue
+  labelled `score-stale`, comment at most once every 30 minutes and close on
+  recovery. The label must already exist in `lwtgg/kwip` before enabling.
+  A possibly accepted create retains its intent until GitHub confirms an issue.
+  An empty search cannot authorize another create. If the intent never
+  resolves, confirm absence in GitHub before conditionally clearing the on
+  history with the ETag of the state that was inspected.
+
+Filter Worker logs on `event: "score_watch_tick"`. Compare `slot`, `expected`,
+`scoreStatus`, `scoreSeq`, `collectorAgeMs`, and `leagues` (receipt lag in
+milliseconds or null for missing). Use `stallReason`, `action` and
+`wouldAction` for detection, suppression, and delivery. The separate
+`r2Reads`, `r2Writes`, `githubRequests` and `subrequests` counters include
+failed calls.
+
+Budget per minute invocation is four base reads, with at most 2 MiB each for
+the manifest and validated streams range and 64 KiB for scores. A delivery
+adds one issue search or direct lookup, one intent write and one mutation.
+Saving a confirmed issue number, clearing a recovered alert or clearing a
+definitive create rejection adds at most one more write. The worst case is
+**eight subrequests** (including recovery and rejection), below the deployed
+limit of 18. The feed tick retains its Rule 23 budget.
+
+For a local fault drill, run `node --test worker-cron/score-watch.test.mjs`.
+The fixtures cover an overnight file at first live sighting, a collector that
+stops midgame, one stale league alongside another fresh league, duplicate
+delivery and recovery. Run `pnpm test:cron` to exercise the Worker bundle with
+a native R2 fixture under workerd. Observe a full matchday and quiet night in
+shadow before enabling issue delivery. For rollback, set `SCORE_ALERT=off`
+on the cron Worker version and keep the five-minute trigger configured.
