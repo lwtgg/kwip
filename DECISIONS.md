@@ -117,6 +117,22 @@ that has gone is the contradiction. The page title and `<h1>` take the same away
 heading fallback and the seed document too, so the title and the digits can never read the result opposite ways.
 A hidden tab skips its beats; on becoming visible it refreshes once so the first thing seen is current.
 
+31. **Live score observations can advance independently of the feed.** This supersedes the publication cadence
+and client trust-boundary clauses in rules 25 and 29. A scheduled score collector reads the validated listing and
+shares one scoreboard request per eligible league per scheduled minute. It writes a separate bounded score object
+and leaves the feed manifest and packed listing untouched. The full publisher records a stable provider match
+reference and the observation time of each league in the immutable score provenance of each packed generation.
+Re-verifying an unchanged payload does not advance its score provenance.
+
+With the live-score flag enabled, a visible browser fetches that object through a read-only same-origin API after
+hydration, then checks about every thirty seconds while an eligible fixture is present. The feed remains authoritative
+for which events exist and supplies the server-rendered and fallback scores. An update must belong to the same
+fixture and be newer than the selected score, accounting for the upstream cache interval. Newer corrections can
+lower a score. An empty or failed score read leaves the selected observation in place while its fixture is eligible.
+The existing stale-feed notice, server cache boundary, and source refresh schedule remain in effect. The flag is off
+by default, and a production rollout requires evidence that the collector and browser meet the intended refresh
+timing on real games.
+
 
 ## Deferred (do not build, just note)
 
