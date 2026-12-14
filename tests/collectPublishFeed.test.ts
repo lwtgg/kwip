@@ -34,7 +34,7 @@ const mock = String.raw`
   const zliveMode = mode.startsWith('zlive-')
   const zliveAvailable = mode === 'zlive-up' || mode === 'zlive-no-primary'
   const zliveUrl = id => 'https://zlive.st/embed/' + id
-  const startsAt = Math.floor(Date.now() / 1000)
+  const startsAt = Number(process.env.PUBLISH_TEST_STARTS_AT ?? Math.floor(Date.now() / 1000))
   const primary = { name: 'Primary', type: 'iframe', default: true, data: 'https://strmfree.st/embed/soccer/away-home?primary' }
   const alternate = 'https://streamfree.top/embed/soccer/away-home-' + (mode === 'capacity' ? 'x'.repeat(4000) : '') + '720p'
   const disagreement = ['detail-baseline', 'detail-match', 'list-only-match'].includes(mode)
@@ -370,7 +370,7 @@ const mock = String.raw`
   }
 `
 
-async function publish(args: string[], current: object | null = null, mode = 'baseline') {
+async function publish(args: string[], current: object | null = null, mode = 'baseline', fixtureStartsAt?: number) {
   const { stdout } = await promisify(execFile)(process.execPath, [
     '--import', 'data:text/javascript,' + encodeURIComponent(mock), publisher, ...args,
   ], {
@@ -379,6 +379,7 @@ async function publish(args: string[], current: object | null = null, mode = 'ba
       ...process.env,
       NUXT_PUBLIC_FEED_BASE: mode === 'fixture' ? 'http://provider.example/fixtures/' : 'https://provider.example',
       PUBLISH_TEST_MODE: mode,
+      PUBLISH_TEST_STARTS_AT: fixtureStartsAt?.toString(),
       R2_BUCKET: 'kwip-feed-preview',
       R2_ACCOUNT_ID: '00000000000000000000000000000000',
       R2_ACCESS_KEY_ID: 'local',
@@ -507,13 +508,14 @@ test('nearby PitSport dedupes against the admitted Strmfree payload and shares t
   assert.equal(verified.probes.supplement.queued, 5)
 })
 test('zlive supplements 24/7 channels and a manifest network error publishes the same generation as an empty listing', async () => {
+  const fixtureStartsAt = Math.floor(Date.now() / 1000)
   const [available, noPrimary, failed, empty, failedDryRun, emptyDryRun] = await Promise.all([
-    publish([], null, 'zlive-up'),
-    publish([], null, 'zlive-no-primary'),
-    publish([], null, 'zlive-down'),
-    publish([], null, 'zlive-empty'),
-    publish(['--dry-run'], null, 'zlive-down'),
-    publish(['--dry-run'], null, 'zlive-empty'),
+    publish([], null, 'zlive-up', fixtureStartsAt),
+    publish([], null, 'zlive-no-primary', fixtureStartsAt),
+    publish([], null, 'zlive-down', fixtureStartsAt),
+    publish([], null, 'zlive-empty', fixtureStartsAt),
+    publish(['--dry-run'], null, 'zlive-down', fixtureStartsAt),
+    publish(['--dry-run'], null, 'zlive-empty', fixtureStartsAt),
   ])
   assert.equal(available.outcome, 'published')
   assert.deepEqual(available.zlive, { matched: 1, unmatched: 1, admittedEvents: 1, admittedSources: 2 })
