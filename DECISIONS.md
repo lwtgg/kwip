@@ -134,6 +134,21 @@ by default, and a production rollout requires evidence that the collector and br
 timing on real games.
 
 
+32. **Monitor live score freshness from the feed pinger.** A separate minute trigger in
+`kwip-feed-cron` checks a fresh, validated listing for eligible live fixtures and matches
+them to the score collector's observations by fixture identity. An unchanged score is
+healthy when its observation time advances. A missing or stale observation gets six
+minutes of grace and requires confirmation in a distinct scheduled slot at least
+50 seconds later. Quiet listings and invalid or stale listing evidence suppress new
+alerts. Close an existing issue only with positive recovery evidence.
+
+The score watchdog uses `cron-score-alert.json` in the existing watchdog bucket and
+one `score-stale` issue with comments at most every 30 minutes. Only
+`GITHUB_ALERT_TOKEN` authorizes score issue requests. The mode defaults to `off`.
+The `shadow` mode logs intended actions without issue requests, and `on` enables
+delivery with a separate observation history. Each score tick uses at most eight
+subrequests. The five-minute refresh and its rule 23 budget are independent.
+
 ## Deferred (do not build, just note)
 
 - Accounts, watchlist, notifications
