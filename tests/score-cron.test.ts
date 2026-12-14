@@ -277,6 +277,47 @@ test('a blocked R2 read spends the tick budget and cannot initiate a late provid
   assert.equal(bucket.puts.length, 0)
 })
 
+test('a :58 invocation can claim on time and fetch after UTC rollover', async () => {
+  const bucket = new Bucket()
+  bucket.listing([item()])
+  const scheduledTime = kickoff + 58_000
+  let clock = scheduledTime
+  bucket.beforePut = async key => {
+    if (key === lease) clock += 4_000
+  }
+  const metrics = await run(bucket, scheduledTime, undefined, { now: () => clock })
+  assert.equal(metrics.status, 'published')
+  assert.equal(metrics.leagues.length, 1)
+  assert.deepEqual(bucket.json(lease), { schema: 1, seq: kickoff / minute })
+  assert.equal(bucket.json(live).events[path].observedAt, scheduledTime + 4_000)
+})
+
+test('a :58 invocation starting at or beyond the next scheduled slot does no I/O', async () => {
+  const bucket = new Bucket()
+  bucket.listing([item()])
+  const scheduledTime = kickoff + 58_000
+  for (const delay of [minute, minute + 1]) {
+    assert.equal((await run(bucket, scheduledTime, undefined, { now: () => scheduledTime + delay })).status,
+      'duplicate-or-delayed')
+  }
+  assert.deepEqual(bucket.gets, [])
+  assert.deepEqual(bucket.puts, [])
+})
+
+test('a lease that resolves at the next scheduled slot cannot start provider calls or publish', async () => {
+  const bucket = new Bucket()
+  bucket.listing([item()])
+  const scheduledTime = kickoff + 58_000
+  let clock = scheduledTime + 55_000
+  bucket.beforePut = async key => {
+    if (key === lease) clock = scheduledTime + minute
+  }
+  const metrics = await run(bucket, scheduledTime, undefined, { now: () => clock })
+  assert.equal(metrics.status, 'deadline')
+  assert.deepEqual(metrics.leagues, [])
+  assert.deepEqual(bucket.puts.map(({ key }) => key), [lease])
+})
+
 test('provider timeout leaves time to publish the prior observation, with no upstream retry', async () => {
   const bucket = new Bucket()
   bucket.listing([item()])
@@ -303,12 +344,13 @@ test('deduplicates concurrent minutes and makes one call per supported active le
   ]))
   const calls: string[] = []
   const fetcher = async (url: string) => { calls.push(url); return board(event()) }
-  const results = await Promise.all([run(bucket, kickoff, fetcher), run(bucket, kickoff, fetcher)])
+  const scheduledTime = kickoff + 58_000
+  const results = await Promise.all([run(bucket, scheduledTime, fetcher), run(bucket, scheduledTime, fetcher)])
   assert.deepEqual(results.map(result => result.status).sort(), ['lease-race', 'published'])
   assert.equal(calls.length, 16)
   assert.equal(new Set(calls).size, 16)
-  assert.equal((await run(bucket, kickoff, fetcher)).status, 'duplicate-or-delayed')
-  assert.equal((await run(bucket, kickoff - minute, fetcher, { now: () => kickoff })).status, 'duplicate-or-delayed')
+  assert.equal((await run(bucket, scheduledTime, fetcher)).status, 'duplicate-or-delayed')
+  assert.equal((await run(bucket, scheduledTime - minute, fetcher, { now: () => scheduledTime })).status, 'duplicate-or-delayed')
   assert.equal(calls.length, 16)
   const published = results.find(result => result.status === 'published')
   assert.equal(published?.subrequests, 22)
