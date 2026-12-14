@@ -1,6 +1,6 @@
 """Run against the default build: python tests/top_event_browser.py .output.
 
-Use --score-layout-only to check the featured scores in Chromium and WebKit.
+Use --score-layout-only to check desktop score placement in Chromium and WebKit.
 Use --below-fold-only --engine webkit to run the Play cases in WebKit.
 """
 import argparse
@@ -17,7 +17,9 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from cards_browser import assert_clean_banner, banner_geometry, collect_render_errors, goto_hydrated, settle_fit
+from cards_browser import (
+    assert_clean_banner, assert_scoreboard_layout, banner_geometry, collect_render_errors, goto_hydrated, settle_fit,
+)
 from click_under_browser import CLS_OBSERVER, CLS_SCORE, worker
 
 ZLIVE = 'https://zlive.st/embed/TSN4?quality=high'
@@ -563,9 +565,22 @@ def check_match_states(browser, origin, listing, live, width):
     category['streams'] = [final, delayed, overrun, other]
 
 
+def assert_desktop_score_gutters(geometry, label):
+    # Text ranges include the score transform and measure the digits inside their slots.
+    away, home = (geometry['paint'][f'banner-{side}-score'] for side in ('away', 'home'))
+    middle, gutter = geometry['middle'], geometry['gutter']
+    gaps = middle['left'] - away['right'], home['left'] - middle['right']
+    middle_share = middle['width'] / geometry['banner']['width']
+    print(f'{label}: away/home gaps {gaps}, gutter {gutter:.2f}, middle {middle_share:.1%}', flush=True)
+    assert not geometry['stacked'] and not geometry['wideScoreDetail'], label
+    assert all(abs(gap - gutter) <= 1 for gap in gaps), (label, 'score gutters', gaps, gutter)
+    assert .14 <= middle_share <= .17, (label, 'middle share', middle_share)
+
+
 def check_score_layout(browser, origin, variant, event, screenshots):
     with browser.new_context(viewport={'width': 1280, 'height': 850}) as context:
-        context.route('https://zlive.st/**', lambda route: route.fulfill(body=PROVIDER_DOC, content_type='text/html'))
+        context.route(re.compile(r'^https://(zlive\.st|taifood-blog\.asia)/'),
+                      lambda route: route.fulfill(body=PROVIDER_DOC, content_type='text/html'))
         page = context.new_page()
         oracle = context.new_page()
         goto_hydrated(page, origin)
@@ -600,30 +615,36 @@ def check_score_layout(browser, origin, variant, event, screenshots):
         assert_clean_banner(link, event, oracle, listing_row=False)
         narrow = banner_geometry(link)
 
-        # Compare rendered text bounds with the middle track's edges. Each score
-        # should leave just the existing gutter when the wide layout pulls it inward.
-        def score_gaps(geometry):
-            away, home = (geometry['paint'][f'banner-{side}-score'] for side in ('away', 'home'))
-            middle = geometry['middle']
-            return middle['left'] - away['right'], home['left'] - middle['right']
-
-        gaps = score_gaps(wide)
-        middle_share = wide['middle']['width'] / wide['banner']['width']
-        print(f'{browser.browser_type.name} {variant} desktop: gaps {gaps}, '
-              f'gutter {wide["gutter"]:.2f}, middle {middle_share:.1%}', flush=True)
-        assert not wide['stacked'] and not wide['wideScoreDetail']
-        assert all(abs(gap - wide['gutter']) <= 1 for gap in gaps), (variant, gaps, wide['gutter'])
-        assert .14 <= middle_share <= .17, (variant, middle_share)
+        label = f'{browser.browser_type.name} {variant}'
+        assert_desktop_score_gutters(wide, f'{label} featured desktop')
         assert narrow['middle']['width'] / narrow['banner']['width'] > .30
 
-        # The event page uses the same hero scale with its own geometry.
         page.set_viewport_size({'width': 1280, 'height': 850})
         goto_hydrated(page, f'{origin}/live/{EVENT}')
-        detail = page.locator('.match-banner[data-scale="hero"]').locator('xpath=..')
-        expect(detail.locator('.banner-lineup')).to_have_attribute('style', re.compile('--banner-lineup-min'))
-        geometry = banner_geometry(detail)
-        assert geometry['middle']['width'] / geometry['banner']['width'] > .30
-        assert all(gap > geometry['gutter'] + 1 for gap in score_gaps(geometry))
+        banner = page.locator('.match-banner[data-scale="hero"]')
+        detail = banner.locator('xpath=..')
+        page.evaluate('document.fonts.ready')
+        settle_fit(page)
+        player = page.get_by_role('region', name='Event player')
+        plate = banner.bounding_box()
+        assert plate['y'] + plate['height'] <= player.bounding_box()['y']
+        if screenshots:
+            banner.screenshot(path=screenshots / f'{browser.browser_type.name}-{variant}-detail.png')
+        assert_desktop_score_gutters(banner_geometry(detail), f'{label} detail desktop')
+
+        for width, text_size in ((390, 100), (390, 200), (1280, 200)):
+            page.set_viewport_size({'width': width, 'height': 850})
+            page.locator('html').evaluate('(root, size) => { root.style.fontSize = size; }', f'{text_size}%')
+            settle_fit(page)
+            geometry = banner_geometry(detail)
+            assert geometry['rootSize'] == 16 * text_size / 100
+            assert_scoreboard_layout(geometry, f'{label} detail at {width}px/{text_size}%', has_detail=True)
+            box = geometry['banner']
+            for name, ink in geometry['paint'].items():
+                assert box['left'] <= ink['left'] <= ink['right'] <= box['right'], (label, name, ink, box)
+                assert box['top'] <= ink['top'] <= ink['bottom'] <= box['bottom'], (label, name, ink, box)
+            if (width, text_size) == (390, 100):
+                assert geometry['middle']['width'] / box['width'] > .30
 
 
 def run_score_layout(pw, directory, output, screenshots):
@@ -649,10 +670,10 @@ def main():
     parser.add_argument('output', type=Path)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--below-fold-only', action='store_true', help='Run only the Play regression cases')
-    modes.add_argument('--score-layout-only', action='store_true', help='Run featured score geometry in Chromium and WebKit')
+    modes.add_argument('--score-layout-only', action='store_true', help='Run featured and detail score geometry in Chromium and WebKit')
     parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium',
                         help='Browser to use with --below-fold-only')
-    parser.add_argument('--screenshots', type=Path, help='Save desktop featured score screenshots')
+    parser.add_argument('--screenshots', type=Path, help='Save desktop featured and detail score screenshots')
     args = parser.parse_args()
     if args.engine != 'chromium' and not args.below_fold_only:
         parser.error('--engine webkit requires --below-fold-only')
