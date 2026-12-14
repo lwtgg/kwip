@@ -5,6 +5,7 @@ import { createSnapshotReader } from '../server/utils/snapshot.ts'
 const leaseKey = 'scores/v1/lease.json'
 const liveKey = 'scores/v1/live.json'
 const minute = 60_000
+const maxBudgetMs = 25_000
 const targetMargin = 30 * 60
 const stillLiveWindow = 12 * 60 * 60
 const holdTime = 15 * minute
@@ -67,9 +68,7 @@ async function readStored(bucket, key, limit, signal) {
   return { value: JSON.parse(decoder.decode(bytes)), etag: object.etag }
 }
 
-function conditionalPut(bucket, key, value, etag, signal, deadline) {
-  signal.throwIfAborted()
-  if (performance.now() >= deadline) throw new Error('score-deadline')
+function conditionalPut(bucket, key, value, etag) {
   return bucket.put(key, value, {
     onlyIf: etag === null ? new Headers({ 'If-None-Match': '*' }) : { etagMatches: etag },
     httpMetadata: { contentType: 'application/json', cacheControl: 'no-store' },
@@ -196,7 +195,7 @@ function sequence(value) {
   return value.seq
 }
 
-async function collect(bucket, fetcher, now, signal, deadline, metrics) {
+async function collect(bucket, fetcher, now, signal, deadline, checkDeadline, metrics) {
   const { seq, startedAt } = metrics
   const reader = snapshotReader(bucket, signal)
   metrics.status = 'snapshot'
@@ -228,7 +227,8 @@ async function collect(bucket, fetcher, now, signal, deadline, metrics) {
 
   const lease = await readStored(bucket, leaseKey, 256, signal)
   if (sequence(lease.value) >= seq) return 'duplicate-or-delayed'
-  if (!await conditionalPut(bucket, leaseKey, JSON.stringify({ schema: 1, seq }), lease.etag, signal, deadline)) return 'lease-race'
+  if (!await conditionalPut(bucket, leaseKey, JSON.stringify({ schema: 1, seq }), lease.etag)) return 'lease-race'
+  checkDeadline()
 
   const targetByItem = new Map(targets.map(fixture => [fixture.item, fixture]))
   const observations = new Map()
@@ -237,9 +237,10 @@ async function collect(bucket, fetcher, now, signal, deadline, metrics) {
   const result = await enrichScoreboards(targets.map(({ item }) => item), {
     deadline: providerDeadline, maxRequests: 16, now,
     async fetcher(url, options) {
-      signal.throwIfAborted()
+      checkDeadline()
+      options.signal.throwIfAborted()
       const tag = leagueByURL.get(url)
-      if (!tag || Math.floor(now() / minute) !== seq) throw new Error('invalid-score-request')
+      if (!tag) throw new Error('invalid-score-request')
       const start = now()
       /** @type {LeagueMetric} */
       const metric = { tag }
@@ -300,7 +301,7 @@ async function collect(bucket, fetcher, now, signal, deadline, metrics) {
       }
     }
     const packed = pack({ schema: 1, seq, generatedAt, basis: generation.commitId }, events, completed)
-    if (await conditionalPut(bucket, liveKey, packed.body, previous.etag, signal, deadline)) {
+    if (await conditionalPut(bucket, liveKey, packed.body, previous.etag)) {
       metrics.events = packed.events
       metrics.bytes = packed.bytes
       return targets.length ? 'published' : 'cleared'
@@ -313,21 +314,35 @@ async function collect(bucket, fetcher, now, signal, deadline, metrics) {
 }
 
 export async function tick({ bucket, scheduledTime, fetcher = fetch, now = Date.now,
-  log = console.log, budgetMs = 25_000 }) {
+  log = console.log, budgetMs = maxBudgetMs }) {
   const startedAt = now()
   const seq = Math.floor(scheduledTime / minute)
   /** @type {TickMetrics} */
   const metrics = { type: 'score-tick', seq, scheduledTime, startedAt, startDelayMs: startedAt - scheduledTime,
     leagues: [], r2Reads: 0, r2Writes: 0 }
-  const budget = Math.min(budgetMs, (seq + 1) * minute - startedAt)
+  const slotEnd = scheduledTime + minute
+  const budget = Math.min(budgetMs, maxBudgetMs, slotEnd - startedAt)
   if (!Number.isSafeInteger(scheduledTime) || seq < 0 || startedAt < scheduledTime || budget <= 0) {
     metrics.status = 'duplicate-or-delayed'
   } else {
     const controller = new AbortController()
     const deadline = performance.now() + budget
+    const expired = () => performance.now() >= deadline || now() >= slotEnd
+    const checkDeadline = () => {
+      controller.signal.throwIfAborted()
+      if (expired()) throw new Error('score-deadline')
+    }
     const meteredBucket = {
-      get(...args) { metrics.r2Reads++; return bucket.get(...args) },
-      put(...args) { metrics.r2Writes++; return bucket.put(...args) },
+      get(...args) {
+        checkDeadline()
+        metrics.r2Reads++
+        return bucket.get(...args)
+      },
+      put(...args) {
+        checkDeadline()
+        metrics.r2Writes++
+        return bucket.put(...args)
+      },
     }
     let timer
     const timeout = new Promise(resolve => {
@@ -338,10 +353,10 @@ export async function tick({ bucket, scheduledTime, fetcher = fetch, now = Date.
     })
     try {
       metrics.status = await Promise.race([
-        timeout, collect(meteredBucket, fetcher, now, controller.signal, deadline, metrics),
+        timeout, collect(meteredBucket, fetcher, now, controller.signal, deadline, checkDeadline, metrics),
       ])
     } catch {
-      metrics.status = controller.signal.aborted || performance.now() >= deadline ? 'deadline' : `${metrics.status}-error`
+      metrics.status = controller.signal.aborted || expired() ? 'deadline' : `${metrics.status}-error`
     } finally {
       clearTimeout(timer)
     }

@@ -14,13 +14,14 @@ const configFile = fileURLToPath(new URL('./wrangler.jsonc', import.meta.url))
 const { compatibility_date: compatibilityDate } = JSON.parse(readFileSync(configFile, 'utf8'))
 const commitId = '20261124T200000Z-00112233'
 const kickoff = Date.parse('2026-11-24T20:00:00Z')
+const scheduledTime = kickoff + 58_000
 const date = new Date(kickoff).toISOString()
 const provider = 'https://site.api.espn.com/apis/site/v2/sports'
 const basketball = provider + '/basketball/nba/scoreboard'
 const football = provider + '/football/nfl/scoreboard'
 const redirect = 'https://redirect.invalid/should-not-be-fetched'
 
-test('Workerd fetch publishes a 200 scoreboard and rejects a 302 without following Location', { timeout: 30_000 }, async (t) => {
+test('Workerd claims a :58 slot once across rollover and does not follow scoreboard redirects', { timeout: 30_000 }, async (t) => {
   const output = mkdtempSync(join(tmpdir(), 'kwip-score-workerd-'))
   t.after(() => rmSync(output, { recursive: true, force: true }))
   const wrangler = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url))
@@ -32,13 +33,13 @@ test('Workerd fetch publishes a 200 scoreboard and rejects a 302 without followi
     host: '127.0.0.1',
     compatibilityDate,
     r2Buckets: ['FEED_SNAPSHOTS'],
-    // Freeze the collector clock so the invocation cannot straddle a UTC minute.
+    // Model a :58 slot starting just after the UTC minute rolls over.
     // The bundled tick still calls Workerd's own fetch and the native R2 binding.
     modules: [
       { type: 'ESModule', path: join(output, 'test.mjs'), contents: `
         import { tick } from './index.js'
         export default { async scheduled({ scheduledTime }, env) {
-          await tick({ bucket: env.FEED_SNAPSHOTS, scheduledTime, now: () => scheduledTime + 1200 })
+          await tick({ bucket: env.FEED_SNAPSHOTS, scheduledTime, now: () => scheduledTime + 4000 })
         } }
       ` },
       { type: 'ESModule', path: join(output, 'index.js'), contents: readFileSync(join(output, 'index.js'), 'utf8') },
@@ -79,9 +80,13 @@ test('Workerd fetch publishes a 200 scoreboard and rejects a 302 without followi
     ],
   }))
   const worker = await mf.getWorker()
-  const logged = once(logs, 'tick', { signal: AbortSignal.timeout(5000) })
-  assert.equal((await worker.scheduled({ scheduledTime: new Date(kickoff), cron: '* * * * *' })).outcome, 'ok')
-  const [line] = await logged
+  async function invoke() {
+    const logged = once(logs, 'tick', { signal: AbortSignal.timeout(5000) })
+    assert.equal((await worker.scheduled({ scheduledTime: new Date(scheduledTime), cron: '* * * * *' })).outcome, 'ok')
+    const [line] = await logged
+    return line
+  }
+  const line = await invoke()
   assert.deepEqual(seen.sort(), [basketball, football], line)
   assert.doesNotMatch(line, /redirect\.invalid|should-not-be-fetched/)
   const metrics = JSON.parse(line)
@@ -96,10 +101,14 @@ test('Workerd fetch publishes a 200 scoreboard and rejects a 302 without followi
   const observation = live.events['streams/nba/tor-okc']
   assert.equal(observation.id, 1)
   assert.equal(observation.startsAt, kickoff / 1000)
-  assert.equal(observation.observedAt, kickoff + 1200)
+  assert.equal(observation.observedAt, scheduledTime + 4000)
   assert.equal(observation.ref, 'espn:nba:401:403')
   assert.equal(observation.match.state, 'in')
   assert.equal(observation.match.detail, 'Q3 7:42')
   assert.equal(observation.match.away.score, 67)
   assert.equal(observation.match.home.score, 72)
+  const duplicate = JSON.parse(await invoke())
+  assert.equal(duplicate.status, 'duplicate-or-delayed')
+  assert.equal(duplicate.r2Writes, 0)
+  assert.deepEqual(seen, [basketball, football])
 })
