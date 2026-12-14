@@ -50,6 +50,7 @@ jobs:
             # Run them before the node-preset build replaces .output.
             pnpm verify &&
               pnpm exec oxlint score-cron &&
+              pnpm exec wrangler deploy --dry-run --config score-cron/wrangler.jsonc --env production &&
               node --test score-cron/workerd.test.mjs &&
               pnpm test:worker &&
               python -u tests/top_event_browser.py .output --below-fold-only --engine chromium &&
