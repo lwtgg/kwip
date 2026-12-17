@@ -1,0 +1,25 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "kwip-stats-cron-preview",
+  "main": "index.mjs",
+  "compatibility_date": "2026-11-23",
+  "routes": [],
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "STATS_PREVIEW_ENABLED": "false",
+    "STATS_PREVIEW_FREEZE": "true",
+    "STATS_PREVIEW_LIVE_SCORES": "true"
+  },
+  "r2_buckets": [
+    { "binding": "FEED_SNAPSHOTS", "bucket_name": "kwip-feed-preview" },
+    { "binding": "GAME_STATS", "bucket_name": "kwip-test-stats" }
+  ],
+  "limits": { "cpu_ms": 1000, "subrequests": 50 },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": true },
+    "traces": { "enabled": true }
+  }
+}
