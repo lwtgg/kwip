@@ -17,6 +17,7 @@ from live_score_browser import SCORE_ANIMATIONS
 PATH = f'streams/{URI}'
 REF = 'espn:nba:100:101'
 SCORES = '/api/scores'
+DELAY_LABEL = 'Score updates delayed'
 
 
 def in_utc(seconds):
@@ -133,6 +134,80 @@ def projection(browser, origin, now, starts, surface, *, early=False):
         print(f'{surface}: snapshot SSR, shared score hydration, hidden/resumed correction and retained digits', flush=True)
 
 
+def score_delay(browser, origin, now, starts):
+    with browser.new_context(viewport={'width': 320, 'height': 800}, reduced_motion='reduce') as context:
+        context.add_init_script('Math.random = () => 0.5')
+        context.route(f'{PLAYER}/**', lambda route: route.fulfill(body='', content_type='text/html'))
+        page = context.new_page()
+        page.clock.install(time=now)
+        hydration_errors = []
+        page.on('console', lambda message: hydration_errors.append(message.text)
+                if re.search(r'hydration.*mismatch', message.text, re.I) else None)
+        target = origin + f'/live/{URI}'
+        assert DELAY_LABEL not in context.request.get(target).text()
+        page.goto(target, wait_until='networkidle')
+        page.wait_for_selector('html[data-hydrated]')
+        banner = page.locator('.match-banner[data-scale=hero]')
+        scores = banner.locator('.banner-score')
+        label = page.get_by_text(DELAY_LABEL, exact=True)
+        expect(scores).to_have_text(['14', '10'])
+        expect(label).to_have_count(0)
+        assert all(animation['duration'] <= 0.02 for side in banner.evaluate(SCORE_ANIMATIONS) for animation in side)
+
+        def poll(seconds):
+            with page.expect_response(lambda response: response.url == origin + SCORES and response.ok):
+                page.clock.fast_forward(seconds * 1000)
+
+        current = overlay(now + 60, starts, 14, 10, 'Q1 7:00')
+        page.route(origin + SCORES, lambda route: route.fulfill(json=current))
+        poll(60)
+
+        # The collector can advance globally without providing a new receipt for this fixture.
+        current = overlay(now + 180, starts, 14, 10, 'Q1 7:00')
+        current['events'][PATH]['id'] += 1
+        poll(120)
+        expect(label).to_have_count(0)
+        current = overlay(now + 240, starts, 14, 10, 'Q1 7:00')
+        current['events'].clear()
+        poll(60)
+        expect(label).to_be_visible()
+        expect(label).to_be_in_viewport()
+        box = label.bounding_box()
+        assert box and box['x'] >= 0 and box['x'] + box['width'] <= 320, box
+        assert label.evaluate("el => !el.closest('[aria-live], [role=status], [role=alert]')")
+        expect(scores).to_have_text(['14', '10'])
+        expect(banner.get_by_text('Q1 7:00', exact=True)).to_be_visible()
+
+        current = overlay(now + 300, starts, 14, 10, 'Q1 7:00')
+        poll(60)
+        expect(label).to_have_count(0)
+        expect(scores).to_have_text(['14', '10'])
+        assert banner.evaluate(SCORE_ANIMATIONS) == [[], []]
+
+        current = overlay(now + 480, starts, 14, 10, 'Q1 7:00')
+        current['events'].clear()
+        poll(180)
+        expect(label).to_be_visible()
+        current = overlay(now + 540, starts, 14, 10, 'Final', state='post')
+        poll(60)
+        expect(banner.get_by_text('Final', exact=True)).to_be_visible()
+        expect(label).to_have_count(0)
+        expect(scores).to_have_text(['14', '10'])
+
+        # A new tab without an overlay uses the immutable snapshot observation until listings go stale.
+        current['events'].clear()
+        page.reload(wait_until='networkidle')
+        page.wait_for_selector('html[data-hydrated]')
+        expect(scores).to_have_text(['12', '10'])
+        expect(label).to_be_visible()
+        poll(271)
+        expect(page.get_by_text('Listings may be out of date', exact=False)).to_be_visible()
+        expect(label).to_have_count(0)
+        expect(scores).to_have_text(['12', '10'])
+        assert not hydration_errors, hydration_errors
+        print('320 px with reduced motion: receipt expiry, same-score recovery, final and stale-feed cleanup', flush=True)
+
+
 def flag_off(browser, origin, now):
     with browser.new_context() as context:
         page = context.new_page()
@@ -141,8 +216,9 @@ def flag_off(browser, origin, now):
         page.clock.install(time=now)
         page.goto(origin + f'/live/{URI}', wait_until='networkidle')
         page.wait_for_selector('html[data-hydrated]')
-        page.clock.fast_forward(65_000)
+        page.clock.fast_forward(200_000)
         expect(page.locator('.match-banner[data-scale=hero] .banner-score-slot .banner-score')).to_have_text(['12', '10'])
+        expect(page.get_by_text(DELAY_LABEL, exact=True)).to_have_count(0)
         assert origin + SCORES not in requests
         response = context.request.get(origin + SCORES)
         assert response.status == 404
@@ -166,6 +242,7 @@ def main():
             with worker(directory, 'live-overlay', output, '', False, variables=config, snapshot_objects=objects) as origin:
                 for surface in ('/', '/c/basketball', f'/live/{URI}'):
                     projection(browser, origin, now, starts, surface)
+                score_delay(browser, origin, now, starts)
             now = int(time.time())
             starts, early = snapshot_objects(output, now, early=True)
             with worker(directory, 'early-overlay', output, '', False, variables=config, snapshot_objects=early) as origin:

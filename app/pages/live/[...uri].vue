@@ -24,7 +24,7 @@ const uriName = computed(() => {
   return (Array.isArray(raw) ? raw.join('/') : String(raw || '')).replace(/^\/+|\/+$/g, '')
 })
 
-const { feed, list, detail, matchingListItem, publishedDetail } = useStream(uriName)
+const { feed, list, detail, matchingListItem, publishedDetail, isScoreDelayed } = useStream(uriName)
 
 const {
   data: streamResp,
@@ -97,6 +97,7 @@ const pageHeading = computed(() => {
 const detailCapture = computed(() => streamResp.value?.capturedAt ?? streamResp.value?.timestamp ?? listCapture.value)
 const minute = computed(() => matchClockTick(nowSeconds.value, detailCapture.value))
 const isDelayed = computed(() => kickoffDelayed(detail.value?.match?.state, detail.value?.starts_at ?? 0, nowSeconds.value))
+const showScoreDelay = computed(() => !isStale.value && isScoreDelayed?.(nowSeconds.value * 1000))
 const heroMatchContent = computed(() => {
   const event = detail.value
   if (event?.match) return matchBannerContent(event.match, event.viewers, 'viewers', isStale.value,
@@ -797,6 +798,9 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
         <div v-if="detail && heroMatchContent" class="rounded-row">
           <span class="sr-only">{{ heroMatchContent.label }}</span>
           <MatchBanner :stream="detail" :now="nowSeconds" :stale="isStale" scale="hero" :content="heroMatchContent" />
+          <p v-if="showScoreDelay" class="mt-(--card-gap) text-center text-xs text-muted" data-allow-mismatch>
+            Score updates delayed
+          </p>
         </div>
         <LiveProgress
           v-else-if="detail && !isStale"
