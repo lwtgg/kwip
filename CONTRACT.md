@@ -22,6 +22,7 @@ Task 06 landed the VOD routes under Agent A.
 ```
 app/composables/useFeed.ts
 app/composables/useLiveScores.ts
+app/composables/useLiveGameStats.ts
 app/composables/usePlayerSources.ts
 app/pages/mirrors.vue
 app/pages/about.vue
@@ -31,6 +32,7 @@ server/utils/**
 nuxt.config.ts
 public/**
 score-cron/**
+stats-cron/**
 worker-cron/**
 scripts/collect-publish-feed.mjs
 scripts/scoreboard.mjs

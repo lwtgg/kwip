@@ -32,13 +32,14 @@ def overlay(when, starts, away, home, clock, state='in'):
     })
 
 
-def snapshot_objects(output, now, *, early):
+def snapshot_objects(output, now, *, early, packed_ref=True):
     fixture = output / 'public' / 'fixtures'
     listing = json.loads((fixture / 'streams.json').read_text())
     detail = json.loads((fixture / 'stream.json').read_text())
     starts = now + 180 if early else now - 600
     old_match = match('pre', None, None, '') if early else match('in', 12, 10, 'Q1 8:00')
-    old_match['ref'] = REF
+    if packed_ref:
+        old_match['ref'] = REF
     featured = listing['streams'][0]['streams'][1]
     other_match = {**match('in', 95, 91, 'Q4 3:00'), 'ref': 'espn:nba:102:103'}
     featured.update(starts_at=now - 600, ends_at=now + 7200, viewers='9000', match=other_match)

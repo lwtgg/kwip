@@ -15,10 +15,14 @@ import { slugifyCategory } from '~/utils/supplementMatch'
 import { formatViewersExact } from '~/utils/viewers'
 import { canClickUnder, isClickUnderEligible, openClickUnder } from '~/utils/clickUnder'
 import type { ScoreObservation } from '~/utils/liveScoreOverlay'
+import { validScoreRef } from '~/utils/liveScoreWire'
+import { GAME_STATS_REF_PREFIX, type GameStatsFixture } from '~/utils/liveGameStatsWire'
+import { useLiveGameStats } from '~/composables/useLiveGameStats'
+import { feedDetailPath } from '~~/server/utils/feed-path'
 
 const route = useRoute()
 const router = useRouter()
-const { siteName, canonicalHost, feedBase, ads } = useRuntimeConfig().public
+const { siteName, canonicalHost, feedBase, ads, liveGameStats } = useRuntimeConfig().public
 
 const uriName = computed(() => {
   const raw = route.params.uri
@@ -159,6 +163,51 @@ const heroMatchContent = computed(() => {
   return matchBannerContent(event.match, event.viewers, 'viewers', isStale.value,
     kickoffDelayed(event.match.state, event.starts_at, scoreboardNow.value),
     { capturedAt: detailCapture.value, now: scoreOffset.value ? scoreboardNow.value : minute.value })
+})
+
+// Stats belong to the exact listing the feed matched to a trusted NBA score reference.
+const statsFixture = computed<GameStatsFixture | undefined>(() => {
+  const event = detail.value
+  if (liveGameStats !== true || !event || event.tag !== 'NBA' || event.always_live === 1) return
+  const path = feedDetailPath('streams', uriName.value)
+  const id = Number(event.id)
+  const ref = event.match?.ref ?? scoreTiming?.value?.ref
+  if (!path || event.uri_name !== uriName.value || !/^[1-9]\d{0,15}$/.test(String(event.id)) || !Number.isSafeInteger(id)
+    || !Number.isSafeInteger(event.starts_at) || event.starts_at <= 0
+    || !validScoreRef(ref) || !ref.startsWith(GAME_STATS_REF_PREFIX)) return
+  return { path, id, startsAt: event.starts_at, ref }
+})
+const statsOpen = ref(false)
+const statsPaused = computed(() => scoreOffset.value > 0)
+const statsToggle = ref<HTMLButtonElement | null>(null)
+const statsPanelOpen = computed(() => statsOpen.value && !!statsFixture.value)
+const gameStats = useLiveGameStats({ fixture: statsFixture, open: statsPanelOpen, paused: statsPaused })
+const pageHeadingElement = ref<HTMLHeadingElement | null>(null)
+watch(uriName, () => { statsOpen.value = false })
+// Losing eligibility on the same game closes the panel for good: the composable aborts its
+// work, and a ref that comes back later shows the toggle again without reopening anything.
+// Runs before the toggle and panel unmount, so it can tell whether they held focus.
+watch(() => !!statsFixture.value, (eligible) => {
+  if (eligible) return
+  statsOpen.value = false
+  if (!import.meta.client) return
+  const focused = document.activeElement
+  const owned = focused instanceof Element
+    && (focused === statsToggle.value || !!focused.closest('#game-stats-panel'))
+  if (owned) void nextTick(() => pageHeadingElement.value?.focus({ preventScroll: true }))
+})
+function closeStats() {
+  statsOpen.value = false
+  statsToggle.value?.focus()
+}
+// The desktop companion scrolls inside the player row; only there does it need a tab stop.
+const statsScrollable = ref(false)
+onMounted(() => {
+  const wide = window.matchMedia('(min-width: 64rem)')
+  const update = () => { statsScrollable.value = wide.matches }
+  update()
+  wide.addEventListener('change', update)
+  onBeforeUnmount(() => wide.removeEventListener('change', update))
 })
 
 type SupplementState =
@@ -829,7 +878,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
       </nav>
 
       <div class="space-y-2">
-        <h1 class="listing-display wrap-anywhere text-2xl text-fg sm:text-3xl">
+        <h1 ref="pageHeadingElement" tabindex="-1" class="listing-display wrap-anywhere text-2xl text-fg sm:text-3xl">
           {{ pageHeading }}
         </h1>
         <div v-if="detail" class="flex flex-wrap items-center gap-2.5 text-xs text-muted">
@@ -894,7 +943,12 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
 
     <template v-else>
       <!-- Player frame (iframe) or outbound link block or exhausted-chain fallback -->
-      <section aria-label="Event player" class="rounded-panel bg-surface">
+      <section
+        aria-label="Event player"
+        class="rounded-panel bg-surface"
+        :class="statsPanelOpen ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_var(--spacing-stats-panel)]' : undefined"
+      >
+        <div class="min-w-0">
         <p v-if="hasEnded || showEndedNotice" v-show="showEndedNotice" class="w-full px-4 text-metadata text-muted">
           This event has ended.
           <NuxtLink
@@ -1038,7 +1092,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
             :noscript-source-key="initialFeedSource?.key"
             @source-click="(event, key) => handleAdvertiserClick(event, 'source', key === activeSourceKey)"
           />
-          <div v-if="shieldIdentity !== null || currentSource?.kind === 'iframe'" class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-(--player-tools-padding) [@media(scripting:none)]:hidden">
+          <div v-if="shieldIdentity !== null || currentSource?.kind === 'iframe' || statsFixture" class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-(--player-tools-padding) [@media(scripting:none)]:hidden">
             <button
               v-if="shieldIdentity !== null"
               type="button"
@@ -1077,6 +1131,22 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
                 Player help
               </button>
             </template>
+            <button
+              v-if="statsFixture"
+              ref="statsToggle"
+              type="button"
+              aria-controls="game-stats-panel"
+              :aria-expanded="statsPanelOpen"
+              class="inline-flex min-h-target min-w-target items-center gap-2 rounded-control border px-3 text-metadata font-medium text-fg hover:border-control hover:bg-surface-2"
+              :class="statsPanelOpen ? 'border-control bg-surface-2' : 'border-control-surface'"
+              data-stats-toggle
+              @click="statsOpen = !statsOpen"
+            >
+              <svg aria-hidden="true" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M4 20V10m6 10V4m6 16v-7m4 7H2" />
+              </svg>
+              Stats
+            </button>
             <p v-if="shieldIdentity !== null" id="player-shield-description" class="basis-full text-xs text-muted">
               Shield reloads this player to block popups and page redirects.
             </p>
@@ -1119,6 +1189,21 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
           <p v-if="scoreOffset" id="score-timing-help" class="text-xs text-muted">
             This delay is an estimate. Buffering can change the gap.
           </p>
+        </div>
+        </div>
+        <div
+          v-if="statsPanelOpen"
+          class="border-t border-border lg:relative lg:border-t-0 lg:border-l"
+        >
+          <GameStatsPanel
+            class="lg:absolute lg:inset-0 lg:overflow-y-auto lg:overscroll-contain lg:focus-visible:outline-offset-(--focus-ring-inset)"
+            :tabindex="statsScrollable ? 0 : undefined"
+            :status="gameStats.status.value"
+            :view="gameStats.view.value"
+            :delayed="gameStats.delayed.value"
+            :now="gameStats.now.value"
+            @close="closeStats"
+          />
         </div>
       </section>
 

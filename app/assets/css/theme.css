@@ -54,6 +54,7 @@
   --radius-plate: var(--radius-control);
   --spacing-row-min: 26rem;
   --spacing-rail-column: 30rem;
+  --spacing-stats-panel: 24rem;
   --spacing-row-plate: 6rem;
   --spacing-row-plate-narrow: 3rem;
   /* Lane floors: the widest one-line lane string at each scale (docs/redesign-51.md). */

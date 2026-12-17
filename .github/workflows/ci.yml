@@ -49,9 +49,10 @@ jobs:
             # The browser harnesses serve the Cloudflare output via Wrangler dev.
             # Run them before the node-preset build replaces .output.
             pnpm verify &&
-              pnpm exec oxlint score-cron &&
+              pnpm exec oxlint score-cron stats-cron &&
               pnpm exec wrangler deploy --dry-run --config score-cron/wrangler.jsonc --env production &&
               node --test score-cron/workerd.test.mjs &&
+              node --test stats-cron/*.test.mjs tests/game-stats-reader.worker.mjs &&
               pnpm test:worker &&
               python -u tests/top_event_browser.py .output --below-fold-only --engine chromium &&
               python -u tests/top_event_browser.py .output --below-fold-only --engine webkit &&
@@ -59,6 +60,8 @@ jobs:
               python -u tests/live_score_browser.py .output --browser webkit &&
               python -u tests/live_score_overlay_browser.py .output --browser chromium &&
               python -u tests/live_score_overlay_browser.py .output --browser webkit &&
+              python -u tests/live_game_stats_browser.py .output --browser chromium &&
+              python -u tests/live_game_stats_browser.py .output --browser webkit &&
               python -u tests/top_event_browser.py .output --score-layout-only &&
               python -u tests/listing_reflow_browser.py .output &&
               pnpm test:node-preset

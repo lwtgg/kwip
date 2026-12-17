@@ -161,6 +161,19 @@ latency are controlled by the third-party embed, so the viewer sets the offset.
 The score collector, freshness warning, polling cadence and other pages follow
 rules 31 and 32.
 
+34. **NBA box scores are optional game-page data.** The Stats panel and same-origin
+read route default to off. The route reads normalized snapshots from a separate
+private R2 binding and verifies the current listing path, ID, kickoff and trusted
+score reference. Each snapshot is bounded to 32 KiB and carries its own receipt.
+The panel requests data only while it is open and visible. Choosing a score delay
+pauses stats and withholds current values. The score collector, feed publisher and
+player continue to run independently.
+
+Use synthetic fixtures for the initial integration. Enable public Stats only after
+the data source is approved for production display and preview confirms live and
+final box scores across multiple games. Provider calls belong to the collector.
+The read route serves only the normalized object for the current game.
+
 ## Deferred (do not build, just note)
 
 - Accounts, watchlist, notifications
