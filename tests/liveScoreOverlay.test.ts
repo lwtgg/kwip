@@ -6,7 +6,7 @@ import {
 import { readLiveScores } from '../server/utils/live-scores.ts'
 import type { SnapshotBucket } from '../server/utils/snapshot.ts'
 import {
-  effectiveScoreMatch, newestScorePayload, scoreFixture, scorePollClosesAt, scoreUpdatesDelayed, selectScores,
+  effectiveScoreMatch, effectiveScoreObservation, newestScorePayload, scoreFixture, scorePollClosesAt, scoreUpdatesDelayed, selectScores,
   type ScoreSelections,
 } from '../app/utils/liveScoreOverlay.ts'
 
@@ -178,6 +178,7 @@ test('the delay label uses only a matching score receipt, including immutable sn
   const live = { ...item, match: { ...match(3), ref } }
   const provenance = { scorePublishedAt: now - 20_000, scoreObservedAt: { NBA: now - 180_000 } }
   const scored = scoreFixture(live, provenance)!
+  assert.deepEqual(effectiveScoreObservation(scored, empty), { ref, observedAt: now - 180_000, match: live.match })
   assert.equal(scoreUpdatesDelayed(scored, empty, now - 1), false)
   assert.equal(scoreUpdatesDelayed(scored, empty, now), true)
   assert.equal(scoreUpdatesDelayed(scored, empty, scored.closesAt), false)
@@ -204,6 +205,7 @@ test('the delay label uses only a matching score receipt, including immutable sn
   // A legacy publication can win score ordering without supplying an observation time.
   const newerLegacy = scoreFixture(live, { scorePublishedAt: now + 1 })!
   const superseded = selectScores([newerLegacy], selected, undefined, now + 180_000)
+  assert.equal(effectiveScoreObservation(scored, superseded), undefined)
   assert.equal(scoreUpdatesDelayed(scored, superseded, now + 180_000), false)
 })
 

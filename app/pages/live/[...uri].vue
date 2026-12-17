@@ -14,6 +14,7 @@ import { kickoffDelayed } from '~/composables/useEventWindow'
 import { slugifyCategory } from '~/utils/supplementMatch'
 import { formatViewersExact } from '~/utils/viewers'
 import { canClickUnder, isClickUnderEligible, openClickUnder } from '~/utils/clickUnder'
+import type { ScoreObservation } from '~/utils/liveScoreOverlay'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,7 +25,7 @@ const uriName = computed(() => {
   return (Array.isArray(raw) ? raw.join('/') : String(raw || '')).replace(/^\/+|\/+$/g, '')
 })
 
-const { feed, list, detail, matchingListItem, publishedDetail, isScoreDelayed } = useStream(uriName)
+const { feed, list, detail, matchingListItem, publishedDetail, isScoreDelayed, scoreTiming } = useStream(uriName)
 
 const {
   data: streamResp,
@@ -96,13 +97,68 @@ const pageHeading = computed(() => {
 // One tick a minute is all the banner needs from the clock; the player's own beats stay per second.
 const detailCapture = computed(() => streamResp.value?.capturedAt ?? streamResp.value?.timestamp ?? listCapture.value)
 const minute = computed(() => matchClockTick(nowSeconds.value, detailCapture.value))
-const isDelayed = computed(() => kickoffDelayed(detail.value?.match?.state, detail.value?.starts_at ?? 0, nowSeconds.value))
 const showScoreDelay = computed(() => !isStale.value && isScoreDelayed?.(nowSeconds.value * 1000))
-const heroMatchContent = computed(() => {
+
+const scoreOffset = ref(0)
+const usedScoreOffset = ref(false)
+const scoreHistory = shallowRef<ScoreObservation[]>([])
+const scoreFixtureIdentity = computed(() => {
   const event = detail.value
-  if (event?.match) return matchBannerContent(event.match, event.viewers, 'viewers', isStale.value,
-    isDelayed.value,
-    { capturedAt: detailCapture.value, now: minute.value })
+  if (event) return JSON.stringify([String(event.id), event.starts_at])
+})
+let previousScoreFixture: string | undefined
+function resetScoreTiming() {
+  scoreOffset.value = 0
+  usedScoreOffset.value = false
+  scoreHistory.value = []
+}
+watch(scoreOffset, (offset) => {
+  if (offset > 0) usedScoreOffset.value = true
+})
+watch(uriName, () => {
+  resetScoreTiming()
+  previousScoreFixture = undefined
+})
+watch([scoreFixtureIdentity, () => scoreTiming?.value], ([identity, timing]) => {
+  if (identity && previousScoreFixture && identity !== previousScoreFixture) {
+    resetScoreTiming()
+  }
+  previousScoreFixture = identity ?? previousScoreFixture
+  const observation = timing?.observation
+  const providerRef = observation?.ref ?? timing?.ref
+  if (providerRef && scoreHistory.value[0]?.ref !== providerRef) scoreHistory.value = []
+  if (!observation) return
+  // Keep enough observations for five minutes of polling, including a baseline across feed gaps.
+  scoreHistory.value = [observation, ...scoreHistory.value.filter(item => item.observedAt !== observation.observedAt)]
+    .sort((a, b) => b.observedAt - a.observedAt)
+    .slice(0, 32)
+}, { immediate: true })
+
+const scoreboardNow = computed(() => nowSeconds.value - scoreOffset.value)
+const delayedScore = computed(() => scoreOffset.value
+  ? scoreHistory.value.find(item => item.observedAt <= scoreboardNow.value * 1000) : undefined)
+const waitingForScore = computed(() => scoreOffset.value > 0 && !delayedScore.value)
+const showEndedNotice = computed(() => scoreOffset.value
+  ? delayedScore.value?.match.state === 'post'
+  : hasEnded.value)
+const showScoreTiming = computed(() => {
+  if (usedScoreOffset.value) return true
+  const timing = scoreTiming?.value
+  const now = nowSeconds.value * 1000
+  return timing && now >= timing.opensAt && now < timing.closesAt && !hasEnded.value
+})
+const scoreboard = computed(() => {
+  const event = detail.value
+  if (!event || waitingForScore.value) return
+  const observation = delayedScore.value
+  return observation ? { ...event, match: { ...observation.match, observedAt: observation.observedAt } } : event
+})
+const heroMatchContent = computed(() => {
+  const event = scoreboard.value
+  if (!event?.match) return
+  return matchBannerContent(event.match, event.viewers, 'viewers', isStale.value,
+    kickoffDelayed(event.match.state, event.starts_at, scoreboardNow.value),
+    { capturedAt: detailCapture.value, now: scoreOffset.value ? scoreboardNow.value : minute.value })
 })
 
 type SupplementState =
@@ -778,12 +834,13 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
         </h1>
         <div v-if="detail" class="flex flex-wrap items-center gap-2.5 text-xs text-muted">
           <StatusPill
+            v-if="!waitingForScore"
             :starts-at="detail.starts_at || 0"
             :ends-at="detail.ends_at || 0"
             :always-live="detail.always_live"
-            :now="nowSeconds"
+            :now="scoreboardNow"
             :stale="isStale"
-            :match-state="detail.match?.state"
+            :match-state="scoreboard?.match?.state"
           />
           <NuxtLink
             v-if="categorySlug"
@@ -795,21 +852,24 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
           <span v-if="detail.tag">· {{ detail.tag }}</span>
           <span v-if="!heroMatchContent" class="listing-numeric">· {{ formatViewersExact(detail.viewers) }} viewers</span>
         </div>
-        <div v-if="detail && heroMatchContent" class="rounded-row">
+        <div v-if="scoreboard && heroMatchContent" class="rounded-row">
           <span class="sr-only">{{ heroMatchContent.label }}</span>
-          <MatchBanner :stream="detail" :now="nowSeconds" :stale="isStale" scale="hero" :content="heroMatchContent" />
-          <p v-if="showScoreDelay" class="mt-(--card-gap) text-center text-xs text-muted" data-allow-mismatch>
-            Score updates delayed
-          </p>
+          <MatchBanner :stream="scoreboard" :now="scoreboardNow" :stale="isStale" scale="hero" :content="heroMatchContent" />
         </div>
         <LiveProgress
-          v-else-if="detail && !isStale"
+          v-else-if="detail && !isStale && !waitingForScore"
           :starts-at="detail.starts_at"
           :ends-at="detail.ends_at"
           :always-live="detail.always_live"
           :now="nowSeconds"
           show-label
         />
+        <p v-if="showScoreDelay" class="mt-(--card-gap) text-center text-xs text-muted" data-allow-mismatch>
+          Score updates delayed
+        </p>
+        <div role="status" class="text-sm text-muted">
+          <span v-if="waitingForScore">Waiting for a score at this delay.</span>
+        </div>
       </div>
     </div>
 
@@ -835,7 +895,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
     <template v-else>
       <!-- Player frame (iframe) or outbound link block or exhausted-chain fallback -->
       <section aria-label="Event player" class="rounded-panel bg-surface">
-        <p v-if="hasEnded" class="w-full px-4 text-metadata text-muted">
+        <p v-if="hasEnded || showEndedNotice" v-show="showEndedNotice" class="w-full px-4 text-metadata text-muted">
           This event has ended.
           <NuxtLink
             v-if="streamResp?.fromSnapshot && streamResp.hasSnapshotReplay"
@@ -843,7 +903,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
             :class="replayLinkClass"
           >Watch the replay</NuxtLink>
           <ClientOnly
-            v-else-if="!streamResp?.fromSnapshot && validFeedPath('vods', uriName)"
+            v-else-if="hasEnded && !streamResp?.fromSnapshot && validFeedPath('vods', uriName)"
           >
             <ReplayLink />
             <template #fallback>{{ replayFallback }}</template>
@@ -1039,6 +1099,26 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
               </a>
             </p>
           </div>
+        </div>
+        <div v-if="showScoreTiming" class="space-y-2 border-t border-border px-4 py-(--player-tools-padding)">
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="score-timing" class="text-metadata font-medium text-muted">Score timing</label>
+            <select
+              id="score-timing"
+              v-model="scoreOffset"
+              :aria-describedby="scoreOffset ? 'score-timing-help' : undefined"
+              class="h-target min-w-0 max-w-full rounded-control border border-control bg-surface-2 px-3 text-sm text-fg"
+            >
+              <option :value="0">Live</option>
+              <option :value="30">30 seconds behind</option>
+              <option :value="60">1 minute behind</option>
+              <option :value="120">2 minutes behind</option>
+              <option :value="300">5 minutes behind</option>
+            </select>
+          </div>
+          <p v-if="scoreOffset" id="score-timing-help" class="text-xs text-muted">
+            This delay is an estimate. Buffering can change the gap.
+          </p>
         </div>
       </section>
 

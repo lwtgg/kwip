@@ -149,6 +149,18 @@ The `shadow` mode logs intended actions without issue requests, and `on` enables
 delivery with a separate observation history. Each score tick uses at most eight
 subrequests. The five-minute refresh and its rule 23 budget are independent.
 
+33. **Viewers can delay the game-page scoreboard.** The default follows rule 31. On an
+eligible game page, the viewer can choose an approximate offset of 30 seconds or one,
+two or five minutes. The page keeps a bounded history of accepted observations for
+this fixture in memory. It displays the newest observation at or before the delayed
+time, or a waiting message until such an observation is available. The offset and
+history reset on reload or a different fixture.
+
+The offset uses score receipt timestamps. Playback position, buffering and source
+latency are controlled by the third-party embed, so the viewer sets the offset.
+The score collector, freshness warning, polling cadence and other pages follow
+rules 31 and 32.
+
 ## Deferred (do not build, just note)
 
 - Accounts, watchlist, notifications
