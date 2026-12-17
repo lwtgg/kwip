@@ -351,12 +351,111 @@ def narrow(browser, origin, now, game):
             table_box = table.bounding_box()
             assert table_box['x'] + table_box['width'] <= 320 + 0.5, table_box
         assert stats.same_frame() and stats.frame_loads == loads
+        assert stats.panel.get_attribute('tabindex') is None
+        assert stats.panel.evaluate('el => getComputedStyle(el).overflowY') == 'visible'
+        expect(stats.page.get_by_role('region', name='Game stats', exact=True)).to_have_count(1)
         stats.panel.scroll_into_view_if_needed()
         stats.page.screenshot(path=str(Path(tempfile.gettempdir()) / f'stats-320-{browser.browser_type.name}.png'), full_page=True)
         stats.toggle.press('Enter')
         expect(stats.panel).to_have_count(0)
         assert stats.focused_toggle()
         report('320 px: inline panel below the player tools, no overflow, 44 px toggle, no remount')
+    finally:
+        stats.close()
+
+
+def companion_scroll(browser, origin, now, game):
+    stats = StatsPage(browser, origin, now, width=1280)
+    try:
+        stats.reply = lambda path: (200, snapshot(game, stats.clock_ms))
+        stats.open()
+        stats.toggle.focus()
+        stats.page.keyboard.press('Enter')
+        expect(stats.cell('a1', 1)).to_have_text('10')
+        region = stats.page.get_by_role('region', name='Game stats', exact=True)
+        expect(region).to_have_count(1)
+        size = stats.panel.evaluate('el => [el.scrollHeight, el.clientHeight, el.scrollTop]')
+        assert size[0] > size[1] and size[2] == 0, size
+        stats.panel.get_by_role('button', name='Close game stats').focus()
+        stats.page.keyboard.press('Shift+Tab')
+        expect(region).to_be_focused()
+        assert stats.panel.evaluate('el => getComputedStyle(el).outlineStyle') != 'none'
+        page_y = stats.page.evaluate('scrollY')
+        for _ in range(3):
+            stats.page.keyboard.press('ArrowDown')
+        stats.page.keyboard.press('PageDown')
+        stats.page.wait_for_timeout(300)
+        top, left = stats.panel.evaluate('el => [el.scrollTop, el.scrollLeft]')
+        assert top > 0 and left == 0, (top, left)
+        assert stats.page.evaluate('scrollY') == page_y, 'The page scrolled instead of the panel'
+        stats.page.keyboard.press('Escape')
+        expect(stats.panel).to_have_count(0)
+        assert stats.focused_toggle(), 'Escape from the scroll region did not return focus to Stats'
+        report('wide: the companion scroll region is one labelled region, keyboard-focusable and scrolls vertically')
+    finally:
+        stats.close()
+
+
+def eligibility_loss(browser, origin, now, game):
+    stats = StatsPage(browser, origin, now, width=1280)
+    try:
+        state = {'drop': False, 'hold': False}
+
+        def feed(route):
+            response = route.fetch()
+            body = response.json()
+            if state['drop'] and isinstance(body.get('data'), dict):
+                # The same listing stops being an eligible NBA fixture.
+                body['data']['tag'] = 'Exhibition'
+            route.fulfill(response=response, json=body, headers={**response.headers, 'cache-control': 'no-store'})
+
+        stats.context.route(f'{origin}/api/feed/streams/{URI}*', feed)
+        stats.reply = lambda path: ('hold', None) if state['hold'] else (200, snapshot(game, stats.clock_ms))
+        stats.open()
+        heading = stats.page.get_by_role('heading', level=1)
+
+        def until(condition):
+            for _ in range(12):
+                if condition():
+                    return
+                stats.advance(15)
+            assert condition()
+
+        stats.toggle.click()
+        expect(stats.cell('a1', 1)).to_have_text('10')
+        state['hold'] = True
+        stats.poll()
+        assert len(stats.held) == 1
+        stats.panel.get_by_role('button', name='Close game stats').focus()
+        state['drop'] = True
+        until(lambda: stats.toggle.count() == 0)
+        expect(stats.panel).to_have_count(0)
+        expect(heading).to_be_focused()
+        stats.held.pop().fulfill(status=200, body=json.dumps(snapshot(game, stats.clock_ms, lead=99)),
+                                 content_type='application/json')
+        count = len(stats.requests)
+        stats.advance(POLL_S * 3)
+        assert len(stats.requests) == count, stats.requests[count:]
+        report('lost eligibility closes the panel, stops polling and moves focus from the panel to the heading')
+
+        state['drop'] = False
+        until(lambda: stats.toggle.count() == 1)
+        expect(stats.toggle).to_have_attribute('aria-expanded', 'false')
+        expect(stats.panel).to_have_count(0)
+        stats.advance(POLL_S * 2)
+        assert len(stats.requests) == count, stats.requests[count:]
+        report('eligibility returning shows the toggle closed and does not resume polling')
+
+        state['hold'] = False
+        stats.toggle.click()
+        expect(stats.cell('a1', 1)).to_have_text('10')
+        helper = stats.player.get_by_role('button', name='Player help')
+        helper.focus()
+        state['drop'] = True
+        until(lambda: stats.toggle.count() == 0)
+        expect(stats.panel).to_have_count(0)
+        expect(helper).to_be_focused()
+        report('lost eligibility leaves focus that was elsewhere in place')
     finally:
         stats.close()
 
@@ -435,6 +534,8 @@ def main():
                 score_delay(browser, origin, now, game)
                 cross_game_and_final(browser, origin, now, game, other)
                 narrow(browser, origin, now, game)
+                companion_scroll(browser, origin, now, game)
+                eligibility_loss(browser, origin, now, game)
             now = int(time.time())
             starts, overlay_objects = snapshot_objects(output, now, early=False, packed_ref=False)
             with worker(directory, 'stats-r2', output, '', False, snapshot_objects=overlay_objects,

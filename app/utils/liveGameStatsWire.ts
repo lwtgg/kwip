@@ -196,9 +196,12 @@ export function gameStatsUrl(path: string): string | undefined {
   return '/api/game-stats/' + path.slice(8).split('/').map(encodeURIComponent).join('/')
 }
 
-/** Accept a newer or equal observation of the same fixture; an older one never replaces it. */
+/**
+ * Accept a newer or equal observation of the same fixture; an older one never replaces it, even
+ * when the provider game id changed. A different fixture starts over.
+ */
 export function newerGameStats(previous: GameStatsSnapshot | undefined, incoming: GameStatsSnapshot) {
-  if (!previous || !sameGameStatsFixture(previous, incoming) || previous.providerGameId !== incoming.providerGameId) return incoming
+  if (!previous || !sameGameStatsFixture(previous, incoming)) return incoming
   return incoming.observedAt >= previous.observedAt ? incoming : previous
 }
 

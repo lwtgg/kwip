@@ -182,11 +182,33 @@ const statsPaused = computed(() => scoreOffset.value > 0)
 const statsToggle = ref<HTMLButtonElement | null>(null)
 const statsPanelOpen = computed(() => statsOpen.value && !!statsFixture.value)
 const gameStats = useLiveGameStats({ fixture: statsFixture, open: statsPanelOpen, paused: statsPaused })
+const pageHeadingElement = ref<HTMLHeadingElement | null>(null)
 watch(uriName, () => { statsOpen.value = false })
+// Losing eligibility on the same game closes the panel for good: the composable aborts its
+// work, and a ref that comes back later shows the toggle again without reopening anything.
+// Runs before the toggle and panel unmount, so it can tell whether they held focus.
+watch(() => !!statsFixture.value, (eligible) => {
+  if (eligible) return
+  statsOpen.value = false
+  if (!import.meta.client) return
+  const focused = document.activeElement
+  const owned = focused instanceof Element
+    && (focused === statsToggle.value || !!focused.closest('#game-stats-panel'))
+  if (owned) void nextTick(() => pageHeadingElement.value?.focus({ preventScroll: true }))
+})
 function closeStats() {
   statsOpen.value = false
   statsToggle.value?.focus()
 }
+// The desktop companion scrolls inside the player row; only there does it need a tab stop.
+const statsScrollable = ref(false)
+onMounted(() => {
+  const wide = window.matchMedia('(min-width: 64rem)')
+  const update = () => { statsScrollable.value = wide.matches }
+  update()
+  wide.addEventListener('change', update)
+  onBeforeUnmount(() => wide.removeEventListener('change', update))
+})
 
 type SupplementState =
   | { status: 'idle' | 'loading' | 'none' | 'error' }
@@ -856,7 +878,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
       </nav>
 
       <div class="space-y-2">
-        <h1 class="listing-display wrap-anywhere text-2xl text-fg sm:text-3xl">
+        <h1 ref="pageHeadingElement" tabindex="-1" class="listing-display wrap-anywhere text-2xl text-fg sm:text-3xl">
           {{ pageHeading }}
         </h1>
         <div v-if="detail" class="flex flex-wrap items-center gap-2.5 text-xs text-muted">
@@ -1173,15 +1195,15 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
           v-if="statsPanelOpen"
           class="border-t border-border lg:relative lg:border-t-0 lg:border-l"
         >
-          <div class="lg:absolute lg:inset-0 lg:overflow-y-auto">
-            <GameStatsPanel
-              :status="gameStats.status.value"
-              :view="gameStats.view.value"
-              :delayed="gameStats.delayed.value"
-              :now="gameStats.now.value"
-              @close="closeStats"
-            />
-          </div>
+          <GameStatsPanel
+            class="lg:absolute lg:inset-0 lg:overflow-y-auto lg:overscroll-contain lg:focus-visible:outline-offset-(--focus-ring-inset)"
+            :tabindex="statsScrollable ? 0 : undefined"
+            :status="gameStats.status.value"
+            :view="gameStats.view.value"
+            :delayed="gameStats.delayed.value"
+            :now="gameStats.now.value"
+            @close="closeStats"
+          />
         </div>
       </section>
 

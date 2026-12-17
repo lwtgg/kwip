@@ -74,7 +74,7 @@ The snapshot is rejected whole, and the last trusted one stays on screen, when a
 - `path`, `id`, `startsAt` or `ref` differs from the page's fixture. The fixture is the listing's own path, its id, its `starts_at`, and the feed's `match.ref` (or the score overlay's fixture ref). There is no global score timestamp, and a snapshot of another game is never displayed.
 - `observedAt` is more than 10 s ahead of the browser clock, or more than 6 h before kickoff
 
-For the same fixture and `providerGameId`, a snapshot with an older `observedAt` than the one shown is ignored. An equal or newer one replaces it.
+For the same fixture, a snapshot with an older `observedAt` than the one shown is ignored, even if its `providerGameId` is different. A snapshot with an equal or newer `observedAt` replaces it, which is how a correction lands. A snapshot for a different fixture starts over.
 
 ## Browser behaviour that the data lane can rely on
 

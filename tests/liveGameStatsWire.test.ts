@@ -92,6 +92,20 @@ test('an older observation never replaces a newer one', () => {
   assert.equal(newerGameStats(undefined, older), older)
 })
 
+test('a remapped provider game id cannot roll the same fixture back', () => {
+  const shown = validateGameStatsSnapshot(snapshot({ observedAt: now - 1000 }), fixture, now)!
+  const remappedOlder = validateGameStatsSnapshot(snapshot({ observedAt: now - 5000, providerGameId: '999' }), fixture, now)!
+  const remappedSame = validateGameStatsSnapshot(snapshot({ observedAt: now - 1000, providerGameId: '999' }), fixture, now)!
+  const remappedNewer = validateGameStatsSnapshot(snapshot({ observedAt: now, providerGameId: '999' }), fixture, now)!
+  assert.equal(newerGameStats(shown, remappedOlder), shown)
+  assert.equal(newerGameStats(shown, remappedSame), remappedSame)
+  assert.equal(newerGameStats(shown, remappedNewer), remappedNewer)
+  // Another fixture is a reset, not a rollback.
+  const other = { ...fixture, id: 43 }
+  const reset = validateGameStatsSnapshot(snapshot({ id: 43, observedAt: now - 5000 }), other, now)!
+  assert.equal(newerGameStats(shown, reset), reset)
+})
+
 test('player order is stable across refreshes', () => {
   const rows = (ids: string[]) => ids.map(id => validateGameStatsSnapshot(snapshot({ away: { ...snapshot().away, players: [player(id)] } }), fixture, now)!.away.players[0]!)
   assert.deepEqual(stablePlayerOrder(undefined, rows(['b', 'a'])), ['b', 'a'])
