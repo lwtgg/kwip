@@ -10,6 +10,7 @@ const kickoffToleranceMs = 15 * 60_000
 const futureUpdateToleranceMs = 2 * 60_000
 const nbaScoreRef = /^espn:nba:[\w-]{1,64}:(?:[\w-]{1,64}|@\d{1,3})$/
 const gamePrefix = 'sportsdataio:nba:'
+const positions = new Set(['C', 'F', 'FC', 'G', 'GF', 'PF', 'PG', 'SF', 'SG'])
 const activeTeams = new Set(('ATL BOS BKN CHA CHI CLE DAL DEN DET GSW HOU IND LAC LAL MEM MIA MIL MIN ' +
   'NOP NYK OKC ORL PHI PHX POR SAC SAS TOR UTA WAS').split(' '))
 // Normalize known abbreviation variants to the same franchise key. Confirm the
@@ -83,7 +84,7 @@ function scoreIdentity(target, fixture) {
       teamKey(overlay.match?.home?.abbreviation) !== home)) return
   // The ordinal fallback and an explicit competition can refer to the same
   // event. Count both under the ESPN event ID when enforcing uniqueness.
-  return { away, home, scoreEvent: ref.split(':')[2] }
+  return { away, home, ref, match, scoreEvent: ref.split(':')[2] }
 }
 
 function count(values) {
@@ -132,6 +133,8 @@ function normalizePlayer(row, status, updatedAt) {
   if (!providerId(id) || typeof name !== 'string' || name.length > 50 || !name.trim() ||
       /[\u0000-\u001f\u007f]/.test(name)) throw new InvalidBoxScore()
   const games = nullableCount(row.Games, 1)
+  const started = nullableCount(row.Started, 1)
+  const position = positions.has(row.Position) ? row.Position : null
   const minutes = nullableCount(row.Minutes, 99)
   const seconds = nullableCount(row.Seconds, 59)
   const points = nullableCount(row.Points)
@@ -144,7 +147,7 @@ function normalizePlayer(row, status, updatedAt) {
   // still change if the player enters. Confirm final DNP row coverage and the
   // Minutes/Seconds component convention with authorized samples.
   return {
-    id, name: name.trim(), updatedAt,
+    id, name: name.trim(), updatedAt, position, started,
     dnp: games === 1 ? false : games === 0 && status === 'final' ? true : null,
     minutes, seconds, points, rebounds, assists,
   }
@@ -193,6 +196,7 @@ function normalizeBox({ box, game, kickoff }, observedAt) {
       side.totals = {
         updatedAt: updateTime(row.Updated, observedAt),
         points: nullableCount(row.Points), rebounds: nullableCount(row.Rebounds),
+        offensiveRebounds: nullableCount(row.OffensiveRebounds), assists: nullableCount(row.Assists),
         turnovers: nullableCount(row.Turnovers),
         fieldGoals: shooting(row, 'FieldGoals'), threePointers: shooting(row, 'ThreePointers'),
         freeThrows: shooting(row, 'FreeThrows'),
@@ -306,7 +310,16 @@ export function matchSportsDataIoNbaBatch(batch, targets, { date, observedAt } =
         (expectedTeamIds != null && (expectedTeamIds.away !== game.AwayTeamID ||
           expectedTeamIds.home !== game.HomeTeamID))) continue
     const snapshot = normalizeBox(candidate, observedAt)
-    if (snapshot && canReplace(snapshot, previous)) results.set(fixture.path, snapshot)
+    if (snapshot && canReplace(snapshot, previous)) {
+      const { path, id, startsAt, ref, match } = fixture
+      results.set(path, Object.freeze({
+        ...snapshot,
+        fixture: Object.freeze({ path, id, startsAt, ref }),
+        observedAt,
+        away: { ...snapshot.away, abbreviation: fixture.away, name: match.away.name },
+        home: { ...snapshot.home, abbreviation: fixture.home, name: match.home.name },
+      }))
+    }
   }
   return results
 }

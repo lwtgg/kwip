@@ -582,11 +582,12 @@ export function useStream(uriName: MaybeRefOrGetter<string>) {
     const current = fixture.value
     const raw = feed.data.value?.data
     if (!rendered.value || !current || !raw || (raw.uri_name ?? raw.uri) !== toValue(uriName)) return
+    const observation = effectiveScoreObservation(current, selected.value)
     return {
       opensAt: current.opensAt,
       closesAt: current.closesAt,
-      ref: current.ref,
-      observation: effectiveScoreObservation(current, selected.value),
+      ref: current.ref ?? observation?.ref,
+      observation,
     }
   })
   return { feed, list, detail, matchingListItem, publishedDetail, isScoreDelayed, scoreTiming }

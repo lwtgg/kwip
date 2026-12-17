@@ -1,6 +1,6 @@
 # Live game stats: wire schema and read contract
 
-Status: the browser side is built and turned off by default (`runtimeConfig.public.liveGameStats`, env `NUXT_PUBLIC_LIVE_GAME_STATS`). There is no route, collector or provider in this repo yet. That work is the data lane's. The browser test answers every request with synthetic data, and no deployable fixture contains stats.
+Status: the Stats panel and GET route share the opt-in flag `runtimeConfig.public.liveGameStats` (`NUXT_PUBLIC_LIVE_GAME_STATS`), which defaults to off. A hand-authored SportsDataIO batch exercises the adapter, normalized R2 object, route and panel in local preview. An authorized live sample and a preview collector are separate work.
 
 The source of truth is `app/utils/liveGameStatsWire.ts`. If this page and that file disagree, the file is right.
 
@@ -13,8 +13,14 @@ GET /api/game-stats/<listing uri segments>
 - The path is the listing's `uri_name` with each segment passed through `encodeURIComponent`, built by `gameStatsUrl('streams/<uri>')`. For example, `streams/basketball/hou-mia` is requested as `/api/game-stats/basketball/hou-mia`.
 - No query string. The request sends `cache: 'no-store'` and `accept: application/json`. Under rule 11 the route must stay uncached, and the existing `/api/**` route rule already sends `no-store`.
 - `200` carries one `GameStatsSnapshot`, with a body of at most **32 KiB (32,768 UTF-8 bytes)**. The client rejects a larger body without parsing it.
-- Any other status means there is no data. The client treats it the same way as a failed read.
-- The route must serve only the stored, normalized snapshot for that listing path. It must not fan out to the provider and must never return the provider's raw payload.
+- Disabled, invalid, missing, stale or unreadable data returns the same no-store `404`. In-progress and pregame receipts expire after 15 minutes. Final snapshots remain readable while the reader can establish the same fixture identity and the receipt passes schema validation.
+- The route reads the current validated packed listing and its matching detail. It takes the trusted NBA ref from that detail. When the ref is absent and live scores are enabled on the generation feed, it uses the same score selection and fixture window as the UI for any validated, fresh overlay entry. It revalidates the stored stats for the exact tuple before serving.
+
+### Binding and object key
+
+- Set `NUXT_GAME_STATS_BINDING` to the runtime name of the private stats R2 binding. It defaults to `GAME_STATS`. Local preview binds it to the simulated `kwip-test-stats` bucket. The existing feed binding supplies listing and score identity.
+- Store one normalized JSON object at `stats/v1/nba/by-fixture/<sha256>.json`. The digest is lowercase hex SHA-256 of the UTF-8 encoding of `JSON.stringify([path, id, startsAt, ref])`. Each identity change yields a different key.
+- The stats reader performs one bounded GET with a one-second deadline covering the R2 lookup and body. Invalid UTF-8, truncated and oversized bodies fail before wire validation.
 
 ## Schema 1
 
@@ -28,7 +34,7 @@ interface GameStatsSnapshot {
   providerGameId: string  // /^[\w-]{1,64}$/
   observedAt: number      // provider receipt, Unix ms, positive integer
   state: 'pre' | 'in' | 'post'
-  period: number | null   // 1–10 (5+ overtime), null before tip-off
+  period: number | null   // 1–10 (5+ overtime), null when the period number is unknown
   clock: string           // display text, 1–24 chars, no control or bidi characters
   away: GameStatsTeam
   home: GameStatsTeam
@@ -79,8 +85,17 @@ For the same fixture and `providerGameId`, a snapshot with an older `observedAt`
 - The panel shows "delayed" once `observedAt` is at least 3 minutes old and the game is not `post`. The collector must therefore never move `observedAt` forward without a new provider receipt.
 - Each open panel adds one request every 45 s. A viewer with the panel open all game, about 2.5 h, makes about 200 requests.
 
-## Left for the data lane
+## SportsDataIO fixture mapping
 
-- `server/routes/api/game-stats/[...uri].get.ts` (or a Nitro handler entry like `/api/scores`), behind its own server flag, with a `404` and `no-store` when off.
-- The collector, its R2 prefix, provider selection, request budget and backoff, as set out in plan Task 2.
-- Contract tests that send real normalized provider samples through `validateGameStatsSnapshot`.
+- The adapter matches ordered NBA sides and kickoff before capturing the listing tuple, trusted score names, canonical NBA abbreviations and original receipt. Team and player IDs are decimal strings of the corresponding SportsDataIO IDs. The wire game ID uses `sportsdataio-nba-<GameID>`.
+- Team counts come from the documented team-game fields. Player minutes use the provider's whole-minute value, and position uses a documented position code. The wire flags require affirmative evidence. `Started === 1` marks a starter and a confirmed final `Games === 0` marks DNP. DNP rows have null stats.
+- Regulation uses quarter 1–4. `Half` and `OT` identify a phase without a numbered period. An unnumbered overtime clock displays “OT” and any reported time remaining. Source update hints and provider records stay outside the wire schema. [SportsDataIO NBA data dictionary](https://sportsdata.io/developers/data-dictionary/nba)
+
+## Local fixture checks
+
+```sh
+pnpm build
+node --test stats-cron/sportsdataio-nba.test.mjs tests/gameStatsSnapshot.test.ts tests/game-stats-reader.worker.mjs
+uv run --with playwright python tests/live_game_stats_browser.py .output --browser chromium
+uv run --with playwright python tests/live_game_stats_browser.py .output --browser webkit
+```

@@ -4,13 +4,14 @@ Run from the repo root against a finished build:
     uv run --with playwright python tests/live_game_stats_browser.py .output --browser chromium
     uv run --with playwright python tests/live_game_stats_browser.py .output --browser webkit
 
-There is no stats route in this build. Every `/api/game-stats/...` request is answered here
-with synthetic snapshots; nothing in the deployable fixtures carries stats.
+Polling scenarios use intercepted snapshots. The R2 integration case requests
+the actual API with an object produced from the hand-authored provider batch.
 """
 import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -20,7 +21,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from click_under_browser import PLAYER, worker  # noqa: E402
 from detail_poll_browser import URI  # noqa: E402
-from live_score_overlay_browser import OTHER_URI, REF, snapshot_objects  # noqa: E402
+from live_score_overlay_browser import OTHER_URI, PATH, REF, snapshot_objects  # noqa: E402
 
 OTHER_REF = 'espn:nba:102:103'
 STATS = '/api/game-stats/'
@@ -59,7 +60,7 @@ def snapshot(game, observed_ms, *, lead=10, order=None, state='in', clock='Q1 7:
 class StatsPage:
     """One context with the player stubbed and the stats route answered from `self.reply`."""
 
-    def __init__(self, browser, origin, now, *, width, height=900):
+    def __init__(self, browser, origin, now, *, width, height=900, intercept=True):
         self.context = browser.new_context(viewport={'width': width, 'height': height})
         self.context.add_init_script('Math.random = () => 0.5')
         self.context.route(f'{PLAYER}/**', lambda route: route.fulfill(
@@ -71,7 +72,8 @@ class StatsPage:
         self.requests = []
         self.held = []
         self.reply = lambda path: (404, None)
-        self.context.route(f'{origin}{STATS}**', self._answer)
+        if intercept:
+            self.context.route(f'{origin}{STATS}**', self._answer)
         self.page = self.context.new_page()
         self.frame_loads = 0
         self.page.on('framenavigated', self._frame)
@@ -372,6 +374,45 @@ def flag_off(browser, origin, now):
         stats.close()
 
 
+def actual_reader(browser, origin, now, starts):
+    stats = StatsPage(browser, origin, now, width=1280, intercept=False)
+    try:
+        requests = []
+        url = f'{origin}{STATS}{URI}'
+        stats.page.on('request', lambda request: requests.append(request.url) if request.url == url else None)
+        stats.open()
+        expect(stats.toggle).to_be_visible()
+        assert requests == [], requests
+        with stats.page.expect_response(lambda response: response.url == url and response.ok) as received:
+            stats.toggle.click()
+        response = received.value
+        assert response.headers['cache-control'] == 'no-store'
+        body = response.json()
+        assert [body['path'], body['id'], body['startsAt'], body['ref']] == [PATH, 32235, starts, REF]
+        assert body['observedAt'] == now * 1000
+        expect(stats.cell('74001', 1)).to_have_text('31')
+        expect(stats.panel.locator('tr[data-player-id="74002"]')).to_contain_text('DNP')
+        expect(stats.cell('74003', 1)).to_have_text('0')
+        expect(stats.cell('74003', 3)).to_contain_text('—')
+        expect(stats.panel.get_by_role('cell', name='No data').first).to_be_visible()
+        assert requests == [url], requests
+        report('provider batch through local stats R2 and actual GET renders on an overlay-matched fixture')
+    finally:
+        stats.close()
+
+
+def adapter_object(output, now, starts, objects):
+    item = json.loads((output / 'public/fixtures/stream.json').read_text())['data']
+    item.update(starts_at=starts, ends_at=now + 7200, always_live=0)
+    item.pop('match', None)
+    score = json.loads(objects['scores/v1/live.json'])['events'][PATH]
+    payload = json.dumps(dict(target=dict(item=item, score=dict(path=PATH, **score)), observedAt=now * 1000))
+    result = subprocess.run(['node', str(Path(__file__).parent / 'fixtures/nba-game-stats.mjs')],
+                            input=payload, text=True, capture_output=True, check=True)
+    obj = json.loads(result.stdout)
+    return {obj['key']: obj['body'].encode()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -394,6 +435,12 @@ def main():
                 score_delay(browser, origin, now, game)
                 cross_game_and_final(browser, origin, now, game, other)
                 narrow(browser, origin, now, game)
+            now = int(time.time())
+            starts, overlay_objects = snapshot_objects(output, now, early=False, packed_ref=False)
+            with worker(directory, 'stats-r2', output, '', False, snapshot_objects=overlay_objects,
+                        stats_objects=adapter_object(output, now, starts, overlay_objects),
+                        variables=lambda _: {**base, 'NUXT_PUBLIC_LIVE_GAME_STATS': 'true'}) as origin:
+                actual_reader(browser, origin, now, starts)
             print(f'{args.browser}: flag off', flush=True)
             with worker(directory, 'stats-off', output, '', False, snapshot_objects=objects,
                         variables=lambda _: base) as origin:

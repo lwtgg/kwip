@@ -57,6 +57,14 @@ export default defineNuxtConfig({
       method: 'get',
       handler: fileURLToPath(new URL('./server/handlers/scores.ts', import.meta.url)),
     }, {
+      route: '/api/game-stats',
+      method: 'get',
+      handler: fileURLToPath(new URL('./server/handlers/game-stats.ts', import.meta.url)),
+    }, {
+      route: '/api/game-stats/**',
+      method: 'get',
+      handler: fileURLToPath(new URL('./server/handlers/game-stats.ts', import.meta.url)),
+    }, {
       route: '/go/:placement',
       method: 'get',
       handler: fileURLToPath(new URL('./server/handlers/ad-redirect.ts', import.meta.url)),
@@ -78,6 +86,7 @@ export default defineNuxtConfig({
   },
   runtimeConfig: {
     feedSnapshotBinding: 'FEED_SNAPSHOTS',
+    gameStatsBinding: 'GAME_STATS',
     seedDetailPaths,
     adDestination: '',
     public: {

@@ -68,6 +68,8 @@ test('matches a date slate using verified ordered sides, aliases and Eastern day
   assert.equal(result.sourceUpdatedAt, result.gameUpdatedAt)
   assert.equal(result.away.key, 'GS')
   assert.equal(result.home.key, 'NY')
+  assert.equal(result.away.abbreviation, 'GSW')
+  assert.equal(result.home.abbreviation, 'NYK')
   assert.equal(result.period, 'Half')
   assert.equal(result.clockSeconds, 0)
   assert.equal(result.status, 'live')
@@ -81,7 +83,7 @@ test('normalizes team shooting and player totals while retaining zero, null and 
   assert.deepEqual(game, original)
   assert.deepEqual(result.home.totals, {
     updatedAt: result.gameUpdatedAt,
-    points: 40, rebounds: 0, turnovers: 1,
+    points: 40, rebounds: 0, turnovers: 1, offensiveRebounds: null, assists: null,
     fieldGoals: { made: 20, attempted: 40 },
     threePointers: { made: 0, attempted: 5 },
     freeThrows: { made: null, attempted: null },
@@ -91,6 +93,7 @@ test('normalizes team shooting and player totals while retaining zero, null and 
   assert.deepEqual(result.away.players.map(row => row.id), [70201, 70203])
   assert.deepEqual(result.away.players[0], {
     id: 70201, name: 'Example Away', updatedAt: result.gameUpdatedAt,
+    position: null, started: null,
     dnp: false, minutes: 0, seconds: 0, points: 0, rebounds: 0, assists: null,
   })
   assert.equal(result.away.players[1].dnp, null)
