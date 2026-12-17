@@ -83,6 +83,7 @@ export default defineNuxtConfig({
     public: {
       ads: false,
       liveScores: false,
+      liveGameStats: false,
       bannerCreatives: {
         'home-banner': { image: '', alt: '', destination: '' },
         'event-banner': { image: '', alt: '', destination: '' },
