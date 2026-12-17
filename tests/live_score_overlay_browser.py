@@ -179,6 +179,7 @@ def score_delay(browser, origin, now, starts):
         current['events'].clear()
         poll(60)
         expect(label).to_be_visible()
+        page.evaluate('window.scrollTo(0, 0)')
         expect(label).to_be_in_viewport()
         box = label.bounding_box()
         assert box and box['x'] >= 0 and box['x'] + box['width'] <= 320, box
@@ -249,9 +250,14 @@ def manual_score_timing(browser, origin, now, starts):
         scores = banner.locator('.banner-score')
         timing = page.get_by_role('combobox', name='Score timing')
         waiting = page.get_by_role('status').get_by_text('Waiting for a score at this delay.')
+        player = page.get_by_role('region', name='Event player')
+        ended = player.get_by_text('This event has ended.', exact=False)
+        replay = player.get_by_role('link', name='Watch the replay')
         expect(timing).to_have_value('0')
         expect(scores).to_have_text(['14', '10'])
-        timing.focus()
+        tools = player.get_by_role('button', name='Player help')
+        tools.focus()
+        tools.press('Tab')
         expect(timing).to_be_focused()
         timing.press('3')
         expect(timing).to_have_value('30')
@@ -312,19 +318,51 @@ def manual_score_timing(browser, origin, now, starts):
         expect(scores).to_have_text(['95', '91'])
 
         timing.select_option(label='30 seconds behind')
+        # Publish replay availability independently of the overlay's score receipt.
+        detail_url = origin + f'/api/feed/streams/{OTHER_URI}'
+        published = page.request.get(detail_url).json()
+        published['data']['ends_at'] = now + 180
+        published['hasSnapshotReplay'] = True
+        page.route(detail_url, lambda route: route.fulfill(json=published))
         current = overlay(now + 180, starts, 19, 13, 'Final', state='post')
         final = current['events'].pop(PATH)
         final.update(id=32236, ref='espn:nba:102:103')
         current['events'][f'streams/{OTHER_URI}'] = final
         with page.expect_response(lambda response: response.url == origin + SCORES and response.ok):
             page.clock.fast_forward(50_000)
-        expect(page.get_by_text('This event has ended.', exact=False)).to_be_visible()
+        with page.expect_response(lambda response: response.url == detail_url and response.ok):
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         expect(scores).to_have_text(['95', '91'])
         expect(banner.get_by_text('Live', exact=True)).to_be_visible()
-        timing.select_option(label='Live')
+        expect(ended).to_be_hidden()
+        expect(replay).to_have_count(0)
+        timing.select_option(label='5 minutes behind')
+        expect(waiting).to_be_visible()
+        expect(ended).to_be_hidden()
+        expect(replay).to_have_count(0)
+
+        timing.select_option(label='30 seconds behind')
+        page.clock.fast_forward(31_000)
+        expect(banner.get_by_text('Final', exact=True)).to_be_visible()
+        expect(ended).to_be_visible()
+        expect(replay).to_be_visible()
+
+        timing.select_option(label='5 minutes behind')
+        expect(banner.get_by_text('Live', exact=True)).to_be_visible()
+        expect(ended).to_be_hidden()
+        expect(replay).to_have_count(0)
+        timing.focus()
+        timing.press('l')
+        expect(timing).to_be_focused()
+        expect(timing).to_have_value('0')
         expect(banner.get_by_text('Final', exact=True)).to_be_visible()
         expect(scores).to_have_text(['19', '13'])
-        print('320 px: keyboard timing, source switch, timed score and clock, warmup, fixture change, reload, and return to Live after final', flush=True)
+        expect(ended).to_be_visible()
+        expect(replay).to_have_attribute('href', f'/vods/{OTHER_URI.replace("/", "%2F")}')
+        page.reload(wait_until='networkidle')
+        expect(banner.get_by_text('Final', exact=True)).to_be_visible()
+        expect(timing).to_have_count(0)
+        print('320 px: timing after player tools, delayed notice and replay, fixture reset, and keyboard focus after returning to Live', flush=True)
 
 
 def main():

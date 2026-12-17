@@ -100,21 +100,28 @@ const minute = computed(() => matchClockTick(nowSeconds.value, detailCapture.val
 const showScoreDelay = computed(() => !isStale.value && isScoreDelayed?.(nowSeconds.value * 1000))
 
 const scoreOffset = ref(0)
+const usedScoreOffset = ref(false)
 const scoreHistory = shallowRef<ScoreObservation[]>([])
 const scoreFixtureIdentity = computed(() => {
   const event = detail.value
   if (event) return JSON.stringify([String(event.id), event.starts_at])
 })
 let previousScoreFixture: string | undefined
-watch(uriName, () => {
+function resetScoreTiming() {
   scoreOffset.value = 0
+  usedScoreOffset.value = false
   scoreHistory.value = []
+}
+watch(scoreOffset, (offset) => {
+  if (offset > 0) usedScoreOffset.value = true
+})
+watch(uriName, () => {
+  resetScoreTiming()
   previousScoreFixture = undefined
 })
 watch([scoreFixtureIdentity, () => scoreTiming?.value], ([identity, timing]) => {
   if (identity && previousScoreFixture && identity !== previousScoreFixture) {
-    scoreOffset.value = 0
-    scoreHistory.value = []
+    resetScoreTiming()
   }
   previousScoreFixture = identity ?? previousScoreFixture
   const observation = timing?.observation
@@ -131,8 +138,11 @@ const scoreboardNow = computed(() => nowSeconds.value - scoreOffset.value)
 const delayedScore = computed(() => scoreOffset.value
   ? scoreHistory.value.find(item => item.observedAt <= scoreboardNow.value * 1000) : undefined)
 const waitingForScore = computed(() => scoreOffset.value > 0 && !delayedScore.value)
+const showEndedNotice = computed(() => scoreOffset.value
+  ? delayedScore.value?.match.state === 'post'
+  : hasEnded.value)
 const showScoreTiming = computed(() => {
-  if (scoreOffset.value) return true
+  if (usedScoreOffset.value) return true
   const timing = scoreTiming?.value
   const now = nowSeconds.value * 1000
   return timing && now >= timing.opensAt && now < timing.closesAt && !hasEnded.value
@@ -857,28 +867,8 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
         <p v-if="showScoreDelay" class="mt-(--card-gap) text-center text-xs text-muted" data-allow-mismatch>
           Score updates delayed
         </p>
-        <div v-if="showScoreTiming" class="space-y-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <label for="score-timing" class="text-metadata font-medium text-muted">Score timing</label>
-            <select
-              id="score-timing"
-              v-model="scoreOffset"
-              :aria-describedby="scoreOffset ? 'score-timing-help' : undefined"
-              class="h-target min-w-0 max-w-full rounded-control border border-control bg-surface-2 px-3 text-sm text-fg"
-            >
-              <option :value="0">Live</option>
-              <option :value="30">30 seconds behind</option>
-              <option :value="60">1 minute behind</option>
-              <option :value="120">2 minutes behind</option>
-              <option :value="300">5 minutes behind</option>
-            </select>
-          </div>
-          <p v-if="scoreOffset" id="score-timing-help" class="text-xs text-muted">
-            This delay is an estimate. Buffering can change the gap.
-          </p>
-          <div role="status" class="text-sm text-muted">
-            <span v-if="waitingForScore">Waiting for a score at this delay.</span>
-          </div>
+        <div role="status" class="text-sm text-muted">
+          <span v-if="waitingForScore">Waiting for a score at this delay.</span>
         </div>
       </div>
     </div>
@@ -905,7 +895,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
     <template v-else>
       <!-- Player frame (iframe) or outbound link block or exhausted-chain fallback -->
       <section aria-label="Event player" class="rounded-panel bg-surface">
-        <p v-if="hasEnded" class="w-full px-4 text-metadata text-muted">
+        <p v-if="hasEnded || showEndedNotice" v-show="showEndedNotice" class="w-full px-4 text-metadata text-muted">
           This event has ended.
           <NuxtLink
             v-if="streamResp?.fromSnapshot && streamResp.hasSnapshotReplay"
@@ -913,7 +903,7 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
             :class="replayLinkClass"
           >Watch the replay</NuxtLink>
           <ClientOnly
-            v-else-if="!streamResp?.fromSnapshot && validFeedPath('vods', uriName)"
+            v-else-if="hasEnded && !streamResp?.fromSnapshot && validFeedPath('vods', uriName)"
           >
             <ReplayLink />
             <template #fallback>{{ replayFallback }}</template>
@@ -1109,6 +1099,26 @@ watch([uriName, () => route.query.source, sources, mounted, supplement], ([uri, 
               </a>
             </p>
           </div>
+        </div>
+        <div v-if="showScoreTiming" class="space-y-2 border-t border-border px-4 py-(--player-tools-padding)">
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="score-timing" class="text-metadata font-medium text-muted">Score timing</label>
+            <select
+              id="score-timing"
+              v-model="scoreOffset"
+              :aria-describedby="scoreOffset ? 'score-timing-help' : undefined"
+              class="h-target min-w-0 max-w-full rounded-control border border-control bg-surface-2 px-3 text-sm text-fg"
+            >
+              <option :value="0">Live</option>
+              <option :value="30">30 seconds behind</option>
+              <option :value="60">1 minute behind</option>
+              <option :value="120">2 minutes behind</option>
+              <option :value="300">5 minutes behind</option>
+            </select>
+          </div>
+          <p v-if="scoreOffset" id="score-timing-help" class="text-xs text-muted">
+            This delay is an estimate. Buffering can change the gap.
+          </p>
         </div>
       </section>
 
