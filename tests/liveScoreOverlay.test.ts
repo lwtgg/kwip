@@ -6,7 +6,7 @@ import {
 import { readLiveScores } from '../server/utils/live-scores.ts'
 import type { SnapshotBucket } from '../server/utils/snapshot.ts'
 import {
-  effectiveScoreMatch, newestScorePayload, scoreFixture, scorePollClosesAt, selectScores,
+  effectiveScoreMatch, newestScorePayload, scoreFixture, scorePollClosesAt, scoreUpdatesDelayed, selectScores,
   type ScoreSelections,
 } from '../app/utils/liveScoreOverlay.ts'
 
@@ -172,6 +172,39 @@ test('identity, kickoff, league, provider ref and snapshot skew gate observation
   const differentLeague = scoreFixture({ ...snapshot, match: { ...snapshot.match, ref: 'espn:nfl:100:101' } },
     { scorePublishedAt: now - 40_000 })!
   assert.equal(selectScores([differentLeague], empty, scores, now).size, 0)
+})
+
+test('the delay label uses only a matching score receipt, including immutable snapshot observations', () => {
+  const live = { ...item, match: { ...match(3), ref } }
+  const provenance = { scorePublishedAt: now - 20_000, scoreObservedAt: { NBA: now - 180_000 } }
+  const scored = scoreFixture(live, provenance)!
+  assert.equal(scoreUpdatesDelayed(scored, empty, now - 1), false)
+  assert.equal(scoreUpdatesDelayed(scored, empty, now), true)
+  assert.equal(scoreUpdatesDelayed(scored, empty, scored.closesAt), false)
+
+  const selected = selectScores([scored], empty, validateScores(wire({ [path]: entry() }), now), now)
+  assert.equal(scoreUpdatesDelayed(scored, selected, now), false)
+  assert.equal(scoreUpdatesDelayed(scored, selected, now + 180_000), true)
+  for (const excluded of [
+    { ...live, always_live: 1 },
+    { ...live, tag: 'Unsupported' },
+    { ...live, match: { ...live.match, state: 'pre' as const } },
+    { ...live, match: { ...live.match, state: 'post' as const } },
+    { ...live, match: { ...live.match, away: { ...live.match.away, score: null } } },
+    { ...live, match: { ...live.match, ref: 'espn:nfl:100:101' } },
+    { ...live, match: { ...live.match, ref: undefined } },
+  ]) {
+    assert.equal(scoreUpdatesDelayed(scoreFixture(excluded, provenance), empty, now), false)
+  }
+
+  const legacy = { scorePublishedAt: now - 180_000 }
+  assert.equal(scoreUpdatesDelayed(scoreFixture(live, legacy), empty, now), false)
+  const replacement = scoreFixture({ ...live, id: item.id + 1 }, legacy)
+  assert.equal(scoreUpdatesDelayed(replacement, selected, now + 180_000), false)
+  // A legacy publication can win score ordering without supplying an observation time.
+  const newerLegacy = scoreFixture(live, { scorePublishedAt: now + 1 })!
+  const superseded = selectScores([newerLegacy], selected, undefined, now + 180_000)
+  assert.equal(scoreUpdatesDelayed(scored, superseded, now + 180_000), false)
 })
 
 test('final corrections remain eligible for 15 minutes and retention ends with the fixture window', () => {

@@ -1,7 +1,7 @@
 import { leaguePaths, scoreboardEligible } from '../../scripts/scoreboard.mjs'
 import { feedDetailPath } from '../../server/utils/feed-path.ts'
 import {
-  SCORE_ENTRIES, SCORE_FINAL_MS, SCORE_FRESH_MS, SCORE_SKEW_MS, validScoreRef,
+  SCORE_ENTRIES, SCORE_FINAL_MS, SCORE_FRESH_MS, SCORE_SKEW_MS, positiveInteger, validScoreRef,
   type FeedMatch, type ScoreSide, type ScorePayload,
 } from './liveScoreWire.ts'
 
@@ -31,6 +31,7 @@ export interface ScoreFixture {
   ref?: string
   match?: FeedMatch
   snapshotAt?: number
+  snapshotObservedAt?: number
 }
 
 interface SelectedScore {
@@ -38,6 +39,7 @@ interface SelectedScore {
   startsAt: number
   ref: string
   at: number
+  observedAt?: number
   match: FeedMatch
   finalSince?: number
 }
@@ -46,6 +48,7 @@ export type ScoreSelections = ReadonlyMap<string, SelectedScore>
 
 const marginMs = 30 * 60_000
 const liveWindowMs = 12 * 60 * 60_000
+const scoreDelayMs = 3 * 60_000
 
 export function scoreFixture(item: ScoreFixtureInput, provenance: ScoreProvenance, alwaysLive = item.always_live ?? 0): ScoreFixture | undefined {
   const path = feedDetailPath('streams', item.uri_name)
@@ -59,9 +62,11 @@ export function scoreFixture(item: ScoreFixtureInput, provenance: ScoreProvenanc
   const refPrefix = `espn:${leaguePaths[item.tag as keyof typeof leaguePaths].split('/')[1]}:`
   const ref = validScoreRef(item.match?.ref) ? item.match.ref : undefined
   const receipt = ref?.startsWith(refPrefix) ? provenance.scoreObservedAt?.[item.tag] : undefined
-  const snapshotAt = item.match ? receipt ?? provenance.scorePublishedAt : undefined
+  const snapshotObservedAt = positiveInteger(receipt) ? receipt : undefined
+  // Legacy publication time orders scores but does not date an observation.
+  const snapshotAt = item.match ? snapshotObservedAt ?? provenance.scorePublishedAt : undefined
   return {
-    path, id, startsAt, refPrefix, ref, match: item.match, snapshotAt,
+    path, id, startsAt, refPrefix, ref, match: item.match, snapshotAt, snapshotObservedAt,
     opensAt: startsAt * 1000 - marginMs,
     closesAt: Math.max(endsAt * 1000 + marginMs, item.match?.state === 'in' ? startsAt * 1000 + liveWindowMs : 0),
   }
@@ -105,7 +110,7 @@ export function selectScores(
       const finalSince = match.state === 'post' ? selected.finalSince ?? snapshotAt : undefined
       if (snapshotAt > selected.at || !sameMatch(selected.match, match)) {
         selected = { id: fixture.id, startsAt: fixture.startsAt, ref: fixture.ref ?? selected.ref,
-          at: snapshotAt, match: withScoreClock(match, snapshotAt), finalSince }
+          at: snapshotAt, observedAt: fixture.snapshotObservedAt, match: withScoreClock(match, snapshotAt), finalSince }
       }
     }
     const candidate = payload?.events[path]
@@ -118,7 +123,7 @@ export function selectScores(
         && (!selected || candidate.observedAt > selected.at)) {
       const observed = withScoreClock(candidate.match, candidate.observedAt)
       selected = {
-        id: candidate.id, startsAt: candidate.startsAt, ref: candidate.ref, at: candidate.observedAt,
+        id: candidate.id, startsAt: candidate.startsAt, ref: candidate.ref, at: candidate.observedAt, observedAt: candidate.observedAt,
         match: selected && selected.match.observedAt === observed.observedAt && sameMatch(selected.match, observed)
           ? selected.match : observed,
         finalSince: candidate.match.state === 'post' ? finalSince ?? candidate.observedAt : undefined,
@@ -135,9 +140,20 @@ export function scorePollClosesAt(fixture: ScoreFixture, selected: ScoreSelectio
   return Math.min(fixture.closesAt, finalSince === undefined ? Infinity : finalSince + SCORE_FINAL_MS)
 }
 
-export function effectiveScoreMatch(fixture: ScoreFixture | undefined, selected: ScoreSelections) {
-  if (!fixture) return
+function effectiveSelectedScore(fixture: ScoreFixture, selected: ScoreSelections) {
   const entry = selected.get(fixture.path)
-  if (entry && sameFixture(fixture, entry) && (!fixture.snapshotAt || fixture.snapshotAt < entry.at)) return entry.match
-  return fixture.match
+  if (entry && sameFixture(fixture, entry) && (!fixture.snapshotAt || fixture.snapshotAt < entry.at)) return entry
+}
+
+export function effectiveScoreMatch(fixture: ScoreFixture | undefined, selected: ScoreSelections) {
+  if (fixture) return effectiveSelectedScore(fixture, selected)?.match ?? fixture.match
+}
+
+export function scoreUpdatesDelayed(fixture: ScoreFixture | undefined, selected: ScoreSelections, now: number) {
+  if (!fixture || now < fixture.opensAt || now >= fixture.closesAt) return false
+  const entry = effectiveSelectedScore(fixture, selected)
+  const match = entry?.match ?? fixture.match
+  const observedAt = entry ? entry.observedAt : fixture.snapshotObservedAt
+  return match?.state === 'in' && match.away.score != null && match.home.score != null
+    && observedAt !== undefined && now - observedAt >= scoreDelayMs
 }
