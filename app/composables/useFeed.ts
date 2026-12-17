@@ -1,6 +1,6 @@
 import { onMounted, onScopeDispose, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { FeedMatch } from '../utils/liveScoreWire.ts'
-import { effectiveScoreMatch, scoreFixture, scoreUpdatesDelayed, type ScoreFixture } from '../utils/liveScoreOverlay.ts'
+import { effectiveScoreMatch, effectiveScoreObservation, scoreFixture, scoreUpdatesDelayed, type ScoreFixture } from '../utils/liveScoreOverlay.ts'
 import { slugifyCategory } from '../utils/supplementMatch.ts'
 import { useLiveScores } from './useLiveScores.ts'
 import { sourceKey } from '../utils/sourceIdentity.ts'
@@ -578,7 +578,18 @@ export function useStream(uriName: MaybeRefOrGetter<string>) {
     return match && match !== item.match ? { ...item, match } : item
   })
   const isScoreDelayed = (now: number) => rendered.value && scoreUpdatesDelayed(fixture.value, selected.value, now)
-  return { feed, list, detail, matchingListItem, publishedDetail, isScoreDelayed }
+  const scoreTiming = computed(() => {
+    const current = fixture.value
+    const raw = feed.data.value?.data
+    if (!rendered.value || !current || !raw || (raw.uri_name ?? raw.uri) !== toValue(uriName)) return
+    return {
+      opensAt: current.opensAt,
+      closesAt: current.closesAt,
+      ref: current.ref,
+      observation: effectiveScoreObservation(current, selected.value),
+    }
+  })
+  return { feed, list, detail, matchingListItem, publishedDetail, isScoreDelayed, scoreTiming }
 }
 
 export function useVods() {

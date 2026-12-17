@@ -149,11 +149,23 @@ export function effectiveScoreMatch(fixture: ScoreFixture | undefined, selected:
   if (fixture) return effectiveSelectedScore(fixture, selected)?.match ?? fixture.match
 }
 
-export function scoreUpdatesDelayed(fixture: ScoreFixture | undefined, selected: ScoreSelections, now: number) {
-  if (!fixture || now < fixture.opensAt || now >= fixture.closesAt) return false
+export interface ScoreObservation {
+  ref: string
+  observedAt: number
+  match: FeedMatch
+}
+
+export function effectiveScoreObservation(fixture: ScoreFixture, selected: ScoreSelections): ScoreObservation | undefined {
   const entry = effectiveSelectedScore(fixture, selected)
   const match = entry?.match ?? fixture.match
+  const ref = entry?.ref ?? fixture.ref
   const observedAt = entry ? entry.observedAt : fixture.snapshotObservedAt
-  return match?.state === 'in' && match.away.score != null && match.home.score != null
-    && observedAt !== undefined && now - observedAt >= scoreDelayMs
+  if (match && ref && observedAt !== undefined) return { match, ref, observedAt }
+}
+
+export function scoreUpdatesDelayed(fixture: ScoreFixture | undefined, selected: ScoreSelections, now: number) {
+  if (!fixture || now < fixture.opensAt || now >= fixture.closesAt) return false
+  const observation = effectiveScoreObservation(fixture, selected)
+  return observation?.match.state === 'in' && observation.match.away.score != null && observation.match.home.score != null
+    && now - observation.observedAt >= scoreDelayMs
 }
