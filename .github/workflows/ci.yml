@@ -51,6 +51,7 @@ jobs:
             pnpm verify &&
               pnpm exec oxlint score-cron stats-cron &&
               pnpm exec wrangler deploy --dry-run --config score-cron/wrangler.jsonc --env production &&
+              pnpm exec wrangler deploy --dry-run --config stats-cron/wrangler.jsonc &&
               node --test score-cron/workerd.test.mjs &&
               node --test stats-cron/*.test.mjs tests/game-stats-reader.worker.mjs &&
               pnpm test:worker &&

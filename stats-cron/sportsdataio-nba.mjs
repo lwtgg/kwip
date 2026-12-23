@@ -241,7 +241,7 @@ function older(next, previous) {
   return previous != null && (next == null || next < previous)
 }
 
-function canReplace(next, previous) {
+export function canReplaceSportsDataIoSnapshot(next, previous) {
   if (!previous) return true
   if (next.providerGameId !== previous.providerGameId || next.globalGameId !== previous.globalGameId ||
       next.season !== previous.season || next.seasonType !== previous.seasonType ||
@@ -310,7 +310,7 @@ export function matchSportsDataIoNbaBatch(batch, targets, { date, observedAt } =
         (expectedTeamIds != null && (expectedTeamIds.away !== game.AwayTeamID ||
           expectedTeamIds.home !== game.HomeTeamID))) continue
     const snapshot = normalizeBox(candidate, observedAt)
-    if (snapshot && canReplace(snapshot, previous)) {
+    if (snapshot && canReplaceSportsDataIoSnapshot(snapshot, previous)) {
       const { path, id, startsAt, ref, match } = fixture
       results.set(path, Object.freeze({
         ...snapshot,
